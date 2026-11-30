@@ -1,10 +1,10 @@
 """AI provayderlari.
 
+- OpenAIProvider: OpenAI (`gpt-6-luna`). `AI_PROVIDER=openai` va OPENAI_API_KEY bo'lganda.
 - GeminiProvider: Google Gemini. `AI_PROVIDER=gemini` va GEMINI_API_KEY bo'lganda (bepul tarif bor).
-- AnthropicProvider: Claude. `AI_PROVIDER=anthropic` va ANTHROPIC_API_KEY bo'lganda.
 - FakeProvider: kalitsiz ishlab chiqish va testlar uchun. Natijalari barqaror (tasodifiy emas).
 
-Ikkalasi bir xil interfeysga ega, shuning uchun qolgan kod qaysi biri ishlayotganini bilmaydi.
+Hammasi bir xil interfeysga ega, shuning uchun qolgan kod qaysi biri ishlayotganini bilmaydi.
 """
 
 import asyncio
@@ -14,7 +14,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
-import anthropic
 import httpx
 
 from app.ai import prompts
@@ -92,104 +91,183 @@ class AiProvider(Protocol):
     async def explain(self, request: str) -> tuple[Explanation, Usage]: ...
 
 
-def _image_block(img: Image) -> dict:
-    return {
-        "type": "image",
-        "source": {"type": "base64", "media_type": img.mime, "data": base64.standard_b64encode(img.data).decode()},
-    }
+def _strict_json_schema(model_cls) -> dict:
+    """OpenAI Structured Outputs (`strict: True`) uchun sxemadagi har bir obektga
+    `additionalProperties: False` va to'liq `required` ro'yxatini qo'shadi."""
+    schema = model_cls.model_json_schema()
+
+    def _fix(node):
+        if isinstance(node, dict):
+            if node.get("type") == "object" or "properties" in node:
+                node["additionalProperties"] = False
+                if "properties" in node:
+                    node["required"] = list(node["properties"].keys())
+            for v in node.values():
+                _fix(v)
+        elif isinstance(node, list):
+            for v in node:
+                _fix(v)
+
+    _fix(schema)
+    return schema
 
 
-class AnthropicProvider:
+class OpenAIProvider:
+    """OpenAI Responses API (`/v1/responses`) orqali `gpt-6-luna` (va zaxirada Gemini) bilan ishlaydi."""
+
     def __init__(self) -> None:
         s = get_settings()
-        self.model = s.ai_model
-        # Kalit ANTHROPIC_API_KEY (yoki `ant auth login` profili) dan olinadi
-        self.client = anthropic.AsyncAnthropic(timeout=180.0, max_retries=3)
+        self.model = s.openai_model
+        self.api_key = s.openai_api_key
+        self.retry_base_seconds = 2.0
+        self.fallback = GeminiProvider() if s.gemini_api_key else None
 
-    async def _parse(self, *, system: list[dict], content: list[dict], output_format, effort: str):
+    async def _generate(self, *, system: str, content: list[dict], schema, effort: str = "low"):
         started = time.monotonic()
-        try:
-            response = await self.client.messages.parse(
-                model=self.model,
-                max_tokens=16000,
-                thinking={"type": "adaptive"},
-                output_config={"effort": effort},
-                system=system,
-                messages=[{"role": "user", "content": content}],
-                output_format=output_format,
-            )
-        except anthropic.RateLimitError as exc:
-            raise AiError("AI hozir band. Birozdan keyin avtomatik qayta uriniladi") from exc
-        except anthropic.APIStatusError as exc:
-            raise AiError(f"AI xizmati xatosi ({exc.status_code})") from exc
-        except anthropic.APIConnectionError as exc:
-            raise AiError("AI xizmatiga ulanib bo'lmadi") from exc
+        payload = {
+            "model": self.model,
+            "instructions": system,
+            "reasoning": {"effort": effort},
+            "input": [{"role": "user", "content": content}],
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": schema.__name__,
+                    "strict": True,
+                    "schema": _strict_json_schema(schema),
+                }
+            },
+        }
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        last: Exception | None = None
+        data: dict | None = None
 
-        u = response.usage
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            for attempt in range(3):
+                try:
+                    resp = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        break
+                    if resp.status_code == 429:
+                        last = AiError("AI limiti tugadi. Birozdan keyin qayta urinib ko'ring", retryable=True)
+                        if attempt < 2:
+                            await asyncio.sleep(self.retry_base_seconds * 2**attempt)
+                            continue
+                        break
+                    if resp.status_code >= 500:
+                        last = AiError(f"AI hozir band ({resp.status_code}). Keyinroq qayta urinib ko'ring", retryable=True)
+                        if attempt < 2:
+                            await asyncio.sleep(self.retry_base_seconds * 2**attempt)
+                            continue
+                        break
+                    if resp.status_code in (401, 403):
+                        last = AiError("OpenAI API kaliti noto'g'ri yoki faol emas")
+                        break
+                    last = AiError(f"AI so'rovi rad etildi ({resp.status_code})")
+                    break
+                except httpx.HTTPError as exc:
+                    last = AiError("AI xizmatiga ulanib bo'lmadi", retryable=True)
+                    if attempt < 2:
+                        await asyncio.sleep(self.retry_base_seconds * 2**attempt)
+                        continue
+
+        if data is None:
+            raise last or AiError("AI javob bera olmadi", retryable=True)
+
+        u = data.get("usage") or {}
+        in_details = u.get("input_tokens_details") or {}
         usage = Usage(
-            provider="anthropic",
-            model=self.model,
-            input_tokens=u.input_tokens,
-            output_tokens=u.output_tokens,
-            cache_read_tokens=u.cache_read_input_tokens or 0,
-            cache_write_tokens=u.cache_creation_input_tokens or 0,
+            provider="openai",
+            model=data.get("model") or self.model,
+            input_tokens=int(u.get("input_tokens") or 0),
+            output_tokens=int(u.get("output_tokens") or 0),
+            cache_read_tokens=int(in_details.get("cached_tokens") or 0),
+            cache_write_tokens=int(in_details.get("cache_write_tokens") or 0),
             duration_ms=int((time.monotonic() - started) * 1000),
         )
-        if response.stop_reason == "refusal":
-            raise AiError("AI bu materialni qayta ishlashdan bosh tortdi. Ustoz qo'lda tekshiradi")
-        if response.stop_reason == "max_tokens" or response.parsed_output is None:
+
+        text_out: str | None = None
+        for item in data.get("output") or []:
+            if item.get("type") == "message":
+                for c in item.get("content") or []:
+                    if c.get("type") == "refusal":
+                        raise AiError("AI bu materialni qayta ishlashdan bosh tortdi. Ustoz qo'lda tekshiradi")
+                    if c.get("type") in ("output_text", "text") and c.get("text"):
+                        text_out = c["text"]
+                        break
+
+        if not text_out:
             raise AiError("AI javobi to'liq kelmadi")
-        return response.parsed_output, usage
+        try:
+            parsed = schema.model_validate_json(text_out)
+        except Exception as exc:
+            raise AiError("AI javobini o'qib bo'lmadi") from exc
+        return _repair_latex(parsed), usage
+
+    @staticmethod
+    def _image(img: Image) -> dict:
+        b64 = base64.standard_b64encode(img.data).decode()
+        return {"type": "input_image", "image_url": f"data:{img.mime};base64,{b64}"}
 
     async def extract_from_pdf(self, pdf, subject, problems_hint):
+        b64 = base64.standard_b64encode(pdf).decode()
         content = [
-            {
-                "type": "document",
-                "source": {"type": "base64", "media_type": "application/pdf", "data": base64.standard_b64encode(pdf).decode()},
-            },
-            {"type": "text", "text": prompts.extract_request(subject, problems_hint)},
+            {"type": "input_file", "filename": "pages.pdf", "file_data": f"data:application/pdf;base64,{b64}"},
+            {"type": "input_text", "text": prompts.extract_request(subject, problems_hint)},
         ]
-        return await self._parse(
-            system=[{"type": "text", "text": prompts.EXTRACT_SYSTEM}], content=content, output_format=ExtractedItems, effort="high"
-        )
+        try:
+            return await self._generate(system=prompts.EXTRACT_SYSTEM, content=content, schema=ExtractedItems, effort="medium")
+        except AiError:
+            if self.fallback:
+                return await self.fallback.extract_from_pdf(pdf, subject, problems_hint)
+            raise
 
     async def extract_from_images(self, images, subject):
-        content = [*(_image_block(i) for i in images), {"type": "text", "text": prompts.extract_request(subject, None)}]
-        return await self._parse(
-            system=[{"type": "text", "text": prompts.EXTRACT_SYSTEM}], content=content, output_format=ExtractedItems, effort="high"
-        )
+        content = [*(self._image(i) for i in images), {"type": "input_text", "text": prompts.extract_request(subject, None)}]
+        try:
+            return await self._generate(system=prompts.EXTRACT_SYSTEM, content=content, schema=ExtractedItems, effort="medium")
+        except AiError:
+            if self.fallback:
+                return await self.fallback.extract_from_images(images, subject)
+            raise
 
     async def generate_problems(self, topic, count, difficulty, subject, wishes, teacher_context):
-        content = [{"type": "text", "text": prompts.generate_request(topic, count, difficulty, subject, wishes,
-                                                                      teacher_context)}]
-        return await self._parse(
-            system=[{"type": "text", "text": prompts.GENERATE_SYSTEM}], content=content, output_format=GeneratedSet,
-            effort="medium",
-        )
+        content = [{"type": "input_text", "text": prompts.generate_request(topic, count, difficulty, subject, wishes, teacher_context)}]
+        try:
+            return await self._generate(system=prompts.GENERATE_SYSTEM, content=content, schema=GeneratedSet, effort="medium")
+        except AiError:
+            if self.fallback:
+                return await self.fallback.generate_problems(topic, count, difficulty, subject, wishes, teacher_context)
+            raise
 
     async def build_rubric(self, title, instructions, subject):
-        content = [{"type": "text", "text": prompts.rubric_request(title, instructions, subject)}]
-        return await self._parse(
-            system=[{"type": "text", "text": prompts.RUBRIC_SYSTEM}], content=content, output_format=Rubric, effort="medium"
-        )
+        content = [{"type": "input_text", "text": prompts.rubric_request(title, instructions, subject)}]
+        try:
+            return await self._generate(system=prompts.RUBRIC_SYSTEM, content=content, schema=Rubric, effort="none")
+        except AiError:
+            if self.fallback:
+                return await self.fallback.build_rubric(title, instructions, subject)
+            raise
 
     async def grade(self, ctx, work, text_answer):
-        system = [
-            {"type": "text", "text": prompts.GRADE_SYSTEM},
-            # Vazifa konteksti hamma o'quvchilar uchun bir xil: keshlanadi, 2-o'quvchidan boshlab arzonroq
-            {"type": "text", "text": prompts.grading_context(ctx), "cache_control": {"type": "ephemeral"}},
-        ]
-        content = [*(_image_block(i) for i in work)]
-        content.append({"type": "text", "text": prompts.grade_request(text_answer, len(work))})
-        return await self._parse(system=system, content=content, output_format=GradeResult, effort="high")
+        system = prompts.GRADE_SYSTEM + "\n\n" + prompts.grading_context(ctx)
+        content = [*(self._image(i) for i in work), {"type": "input_text", "text": prompts.grade_request(text_answer, len(work))}]
+        try:
+            return await self._generate(system=system, content=content, schema=GradeResult, effort="low")
+        except AiError:
+            if self.fallback:
+                return await self.fallback.grade(ctx, work, text_answer)
+            raise
 
     async def explain(self, request):
-        return await self._parse(
-            system=[{"type": "text", "text": prompts.EXPLAIN_SYSTEM}],
-            content=[{"type": "text", "text": request}],
-            output_format=Explanation,
-            effort="low",
-        )
+        content = [{"type": "input_text", "text": request}]
+        try:
+            return await self._generate(system=prompts.EXPLAIN_SYSTEM, content=content, schema=Explanation, effort="none")
+        except AiError:
+            if self.fallback:
+                return await self.fallback.explain(request)
+            raise
 
 
 THINKING_BUDGET = 24576
@@ -459,5 +537,5 @@ def get_provider() -> AiProvider:
     global _provider
     if _provider is None:
         name = get_settings().ai_provider
-        _provider = {"gemini": GeminiProvider, "anthropic": AnthropicProvider}.get(name, FakeProvider)()
+        _provider = {"openai": OpenAIProvider, "gemini": GeminiProvider}.get(name, FakeProvider)()
     return _provider

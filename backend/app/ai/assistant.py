@@ -4,13 +4,16 @@ Oqim: AI savolni tushunadi -> vositalarni chaqiradi (find_students, student_repo
 server aniq raqamlarni qaytaradi -> AI ularni qisqa, amaliy tavsiya bilan tushuntiradi.
 """
 
+import asyncio
+import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
-from app.ai.provider import AiError
+from app.ai.provider import AiError, Usage
 from app.core.config import get_settings
 from app.services.assistant_tools import TOOL_SPECS, AssistantTools
 
@@ -47,6 +50,123 @@ class AssistantReply:
     text: str
     attachments: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[str] = field(default_factory=list)
+    usage: Usage | None = None
+
+
+class OpenAIAssistant:
+    """OpenAI (`gpt-6-luna`) orqali AI yordamchi; xato bo'lsa Gemini zaxirasiga o'tadi."""
+
+    def __init__(self) -> None:
+        s = get_settings()
+        self.model = s.openai_model
+        self.api_key = s.openai_api_key
+        self.fallback = GeminiAssistant() if s.gemini_api_key else None
+
+    async def _post(self, client: httpx.AsyncClient, payload: dict) -> dict:
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        last: Exception | None = None
+        for attempt in range(2):
+            try:
+                resp = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload)
+                if resp.status_code == 200:
+                    return resp.json()
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    last = AiError("AI hozir band. Bir daqiqadan keyin qayta so'rang")
+                    await asyncio.sleep(1.0 * 2**attempt)
+                    continue
+                raise AiError("AI so'rovni rad etdi. Savolni boshqacha yozib ko'ring")
+            except httpx.HTTPError as exc:
+                last = exc
+                await asyncio.sleep(1.0 * 2**attempt)
+        raise AiError("AI hozir band. Bir daqiqadan keyin qayta so'rang") from last
+
+    async def reply(self, tools: AssistantTools, history: list[dict[str, str]]) -> AssistantReply:
+        try:
+            return await self._reply_openai(tools, history)
+        except AiError:
+            if self.fallback:
+                return await self.fallback.reply(tools, history)
+            raise
+
+    async def _reply_openai(self, tools: AssistantTools, history: list[dict[str, str]]) -> AssistantReply:
+        started = time.monotonic()
+        instructions = SYSTEM.format(teacher=tools.teacher.full_name, roster=await tools.roster())
+        tool_defs = [
+            {
+                "type": "function",
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": t["parameters"],
+            }
+            for t in TOOL_SPECS
+        ]
+        items: list[dict[str, Any]] = [
+            {"role": "user" if m["role"] == "user" else "assistant", "content": m["content"]}
+            for m in history
+        ]
+        called: list[str] = []
+        total_in = total_out = total_cached = 0
+
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            for _ in range(MAX_TOOL_ROUNDS):
+                payload = {
+                    "model": self.model,
+                    "instructions": instructions,
+                    "reasoning": {"effort": "low"},
+                    "tools": tool_defs,
+                    "input": items,
+                }
+                data = await self._post(client, payload)
+                u = data.get("usage") or {}
+                total_in += int(u.get("input_tokens") or 0)
+                total_out += int(u.get("output_tokens") or 0)
+                total_cached += int((u.get("input_tokens_details") or {}).get("cached_tokens") or 0)
+
+                output_items = data.get("output") or []
+                fn_calls = [it for it in output_items if it.get("type") == "function_call"]
+                if not fn_calls:
+                    texts: list[str] = []
+                    for it in output_items:
+                        if it.get("type") == "message":
+                            for c in it.get("content") or []:
+                                if c.get("type") in ("output_text", "text") and c.get("text"):
+                                    texts.append(c["text"])
+                    text = "\n".join(texts).strip()
+                    if not text:
+                        raise AiError("AI javob bermadi. Savolni boshqacha yozib ko'ring")
+                    usage = Usage(
+                        provider="openai",
+                        model=data.get("model") or self.model,
+                        input_tokens=total_in,
+                        output_tokens=total_out,
+                        cache_read_tokens=total_cached,
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                    )
+                    return AssistantReply(text=text, attachments=tools.attachments, tool_calls=called, usage=usage)
+
+                for it in output_items:
+                    items.append(it)
+                for call in fn_calls:
+                    name = call.get("name", "")
+                    called.append(name)
+                    try:
+                        args = json.loads(call.get("arguments") or "{}")
+                    except Exception:
+                        args = {}
+                    try:
+                        result = await tools.call(name, args if isinstance(args, dict) else {})
+                    except Exception:
+                        log.exception("Vosita xatosi: %s", name)
+                        result = {"error": "Ma'lumotni olishda xato"}
+                    items.append(
+                        {
+                            "type": "function_call_output",
+                            "call_id": call.get("call_id"),
+                            "output": json.dumps(result, ensure_ascii=False),
+                        }
+                    )
+
+        raise AiError("Savol juda murakkab bo'lib ketdi. Aniqroq so'rang (masalan, bitta o'quvchi haqida)")
 
 
 class GeminiAssistant:
@@ -54,7 +174,9 @@ class GeminiAssistant:
         from google import genai
 
         s = get_settings()
-        self.models = [s.gemini_model, *[m.strip() for m in s.gemini_fallback_models.split(",") if m.strip()]]
+        # AI yordamchi tez javob berishi uchun Flash-Lite birinchi, keyin asosiy va zaxira modellar
+        raw = [s.gemini_explain_model, s.gemini_model, *[m.strip() for m in s.gemini_fallback_models.split(",") if m.strip()]]
+        self.models = list(dict.fromkeys(m for m in raw if m))
         self.client = genai.Client(api_key=s.gemini_api_key)
 
     async def _generate(self, contents, config, models: list[str]):
@@ -63,8 +185,6 @@ class GeminiAssistant:
         429 (daqiqalik limit) har bir modelda alohida hisoblanadi — kutib o'tirmasdan zaxira modelga o'tamiz,
         faqat oxirgi model qolganda qisqa kutamiz. Aks holda o'qituvchi javobni daqiqalab kutib qoladi.
         """
-        import asyncio
-
         from google.genai import errors
 
         last: Exception | None = None
@@ -97,6 +217,7 @@ class GeminiAssistant:
     async def reply(self, tools: AssistantTools, history: list[dict[str, str]]) -> AssistantReply:
         from google.genai import types
 
+        started = time.monotonic()
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM.format(teacher=tools.teacher.full_name, roster=await tools.roster()),
             tools=[types.Tool(function_declarations=[
@@ -115,16 +236,31 @@ class GeminiAssistant:
         ]
         called: list[str] = []
         models = list(self.models)
+        total_in = total_out = total_cached = 0
+        used_model = models[0]
         for _ in range(MAX_TOOL_ROUNDS):
-            response, used = await self._generate(contents, config, models)
+            response, used_model = await self._generate(contents, config, models)
+            u = getattr(response, "usage_metadata", None)
+            if u:
+                total_in += u.prompt_token_count or 0
+                total_out += (u.candidates_token_count or 0) + (u.thoughts_token_count or 0)
+                total_cached += u.cached_content_token_count or 0
             # Ishlagan model birinchi o'ringa: keyingi bosqichda limitga urilgan modelni qayta sinamaymiz
-            models = [used, *[m for m in models if m != used]]
+            models = [used_model, *[m for m in models if m != used_model]]
             calls = response.function_calls or []
             if not calls:
                 text = (response.text or "").strip()
                 if not text:
                     raise AiError("AI javob bermadi. Savolni boshqacha yozib ko'ring")
-                return AssistantReply(text=text, attachments=tools.attachments, tool_calls=called)
+                usage = Usage(
+                    provider="gemini",
+                    model=used_model,
+                    input_tokens=total_in,
+                    output_tokens=total_out,
+                    cache_read_tokens=total_cached,
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+                return AssistantReply(text=text, attachments=tools.attachments, tool_calls=called, usage=usage)
             # Model javobini o'zgartirmay qaytaramiz (fikrlash imzolari saqlanishi shart)
             contents.append(response.candidates[0].content)
             parts = []
@@ -173,4 +309,9 @@ class FakeAssistant:
 
 
 def get_assistant():
-    return GeminiAssistant() if get_settings().ai_provider == "gemini" else FakeAssistant()
+    provider = get_settings().ai_provider
+    if provider == "openai":
+        return OpenAIAssistant()
+    if provider == "gemini":
+        return GeminiAssistant()
+    return FakeAssistant()

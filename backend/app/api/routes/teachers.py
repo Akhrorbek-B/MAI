@@ -73,6 +73,11 @@ async def assistant(body: AssistantIn, teacher: CurrentTeacher, db: DB) -> dict:
         r = await get_assistant().reply(tools, history)
     except AiError as exc:
         raise AppError("AI_UNAVAILABLE", str(exc), 503) from exc
+    if r.usage is not None:
+        from app.services.assignments import _log_run
+
+        await _log_run(db, "assistant", r.usage, teacher_id=teacher.id)
+        await db.commit()
     return {"reply": r.text, "attachments": r.attachments, "tools": r.tool_calls}
 
 

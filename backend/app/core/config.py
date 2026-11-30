@@ -65,15 +65,16 @@ class Settings(BaseSettings):
     max_pdf_mb: int = 60
     max_images_per_submission: int = 10
 
-    # AI: "gemini" (Google, bepul tarif bor), "anthropic" (Claude) yoki "fake" (kalitsiz sinash uchun)
-    ai_provider: Literal["gemini", "anthropic", "fake"] = "fake"
-    ai_model: str = "claude-opus-5"
+    # AI: "openai" (gpt-6-luna), "gemini" (Google, bepul tarif bor) yoki "fake" (kalitsiz sinash uchun)
+    ai_provider: Literal["openai", "gemini", "fake"] = "fake"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-6-luna"
     # https://aistudio.google.com/apikey dan olinadi
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.6-flash"
     # Asosiy model band bo'lsa navbat bilan sinaladi (vergul bilan)
     # Har bir modelning bepul limiti alohida: biri tugasa keyingisi ishlaydi
-    gemini_fallback_models: str = "gemini-3.5-flash,gemini-3.8-flash,gemini-flash-latest,gemini-3.5-flash-lite"
+    gemini_fallback_models: str = "gemini-3.5-flash,gemini-3.5-flash-lite"
     # Shu ishonchdan past natija o'quvchiga chiqmaydi, avval ustoz ko'radi
     ai_min_confidence: float = 0.7
     # Google orqali kirish: Google Cloud'dagi OAuth client ID'lar (vergul bilan; odatda "Web" client ID —
@@ -121,7 +122,9 @@ class Settings(BaseSettings):
             if self.email_provider == "console":
                 raise ValueError("Production'da EMAIL_PROVIDER=smtp bo'lishi kerak")
             if self.ai_provider == "fake":
-                raise ValueError("Production'da AI_PROVIDER=gemini yoki anthropic bo'lishi kerak")
+                raise ValueError("Production'da AI_PROVIDER=openai yoki gemini bo'lishi kerak")
+        if self.ai_provider == "openai" and not self.openai_api_key:
+            raise ValueError("AI_PROVIDER=openai uchun OPENAI_API_KEY kerak")
         if self.ai_provider == "gemini" and not self.gemini_api_key:
             raise ValueError("AI_PROVIDER=gemini uchun GEMINI_API_KEY kerak (https://aistudio.google.com/apikey)")
         return self
