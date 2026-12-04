@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../../core/widgets/math_text.dart';
 import '../auth/application/auth_controller.dart';
+import '../extras/content_report.dart';
 import '../groups/data/groups_repository.dart';
 import 'assistant_controller.dart';
 
@@ -34,8 +35,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   void _send([String? text]) {
+    final chat = ref.read(assistantChatProvider);
     final q = (text ?? _input.text).trim();
-    if (q.isEmpty || ref.read(assistantChatProvider).sending) return;
+    if (q.isEmpty || chat.sending || (chat.quota != null && chat.quota!.remaining == 0)) return;
     _input.clear();
     ref.read(assistantChatProvider.notifier).send(q);
     _toBottom();
@@ -69,6 +71,28 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           ],
         ),
         actions: [
+          if (chat.quota != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: chat.quota!.remaining == 0
+                        ? context.appColors.dangerContainer
+                        : _violet.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'Bugun: ${chat.quota!.remaining}/${chat.quota!.limit}',
+                    style: context.text.labelMedium?.copyWith(
+                      color: chat.quota!.remaining == 0 ? context.appColors.danger : _violet,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (chat.messages.isNotEmpty)
             IconButton(
               tooltip: 'Yangi suhbat',
@@ -97,7 +121,13 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                     },
                   ),
           ),
-          _Composer(controller: _input, sending: chat.sending, onSend: _send),
+          _Composer(
+            controller: _input,
+            sending: chat.sending,
+            exhausted: chat.quota != null && chat.quota!.remaining == 0,
+            limit: chat.quota?.limit ?? 5,
+            onSend: _send,
+          ),
         ],
       ),
     );
@@ -265,6 +295,19 @@ class _Bubble extends StatelessWidget {
                   AssignmentAttachment() => _AssignmentCard(a: a),
                 },
               ),
+            ),
+          // AI javobini ilova ichidan belgilash (Google Play: AI kontenti siyosati)
+          if (!user && !message.failed && message.text.trim().isNotEmpty)
+            TextButton.icon(
+              onPressed: () => reportAiContent(context, source: 'assistant', content: message.text),
+              style: TextButton.styleFrom(
+                foregroundColor: context.appColors.muted,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                textStyle: context.text.labelSmall,
+              ),
+              icon: const Icon(Icons.flag_outlined, size: 15),
+              label: const Text('Shikoyat'),
             ),
         ],
       ),
@@ -600,10 +643,18 @@ class _Sparkline extends CustomPainter {
 // ---------------------------------------------------------------- Kiritish
 
 class _Composer extends StatefulWidget {
-  const _Composer({required this.controller, required this.sending, required this.onSend});
+  const _Composer({
+    required this.controller,
+    required this.sending,
+    required this.exhausted,
+    required this.limit,
+    required this.onSend,
+  });
 
   final TextEditingController controller;
   final bool sending;
+  final bool exhausted;
+  final int limit;
   final VoidCallback onSend;
 
   @override
@@ -627,47 +678,63 @@ class _ComposerState extends State<_Composer> {
 
   @override
   Widget build(BuildContext context) {
-    final canSend = !widget.sending && widget.controller.text.trim().isNotEmpty;
+    final canSend = !widget.sending && !widget.exhausted && widget.controller.text.trim().isNotEmpty;
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).scaffoldBackgroundColor,
         border: Border(top: BorderSide(color: context.appColors.border)),
       ),
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: TextField(
-              controller: widget.controller,
-              minLines: 1,
-              maxLines: 5,
-              maxLength: 2000,
-              textCapitalization: TextCapitalization.sentences,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => widget.onSend(),
-              decoration: const InputDecoration(
-                hintText: "Savolingizni yozing…",
-                counterText: '',
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: widget.exhausted
+          ? Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.schedule_rounded, size: 18, color: context.appColors.danger),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      "Bugungi ${widget.limit} ta savol limitingiz tugadi. Ertaga yana so'rashingiz mumkin.",
+                      style: context.text.bodySmall?.copyWith(color: context.appColors.danger, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
               ),
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: widget.controller,
+                    minLines: 1,
+                    maxLines: 5,
+                    maxLength: 2000,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => widget.onSend(),
+                    decoration: const InputDecoration(
+                      hintText: "Savolingizni yozing…",
+                      counterText: '',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                AnimatedScale(
+                  scale: canSend ? 1 : 0.9,
+                  duration: const Duration(milliseconds: 150),
+                  child: IconButton.filled(
+                    onPressed: canSend ? widget.onSend : null,
+                    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                    icon: widget.sending
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.arrow_upward_rounded),
+                  ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(width: 6),
-          AnimatedScale(
-            scale: canSend ? 1 : 0.9,
-            duration: const Duration(milliseconds: 150),
-            child: IconButton.filled(
-              onPressed: canSend ? widget.onSend : null,
-              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: widget.sending
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.arrow_upward_rounded),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

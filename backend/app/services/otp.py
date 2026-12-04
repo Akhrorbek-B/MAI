@@ -25,6 +25,9 @@ async def request_otp(
     s = get_settings()
     now = utcnow()
     hour_ago = now - timedelta(hours=1)
+    # Play tekshiruvchisi akkaunti: doimiy kod, yetkazilmaydi; manzil bo'yicha soatlik limit yo'q
+    # (bir nechta tekshiruvchi kiradi), IP limiti va qayta yuborish oralig'i esa saqlanadi
+    review_code = s.review_codes.get(phone.lower())
 
     last = await db.scalar(
         select(OtpCode).where(OtpCode.target == phone).order_by(OtpCode.created_at.desc()).limit(1)
@@ -39,7 +42,7 @@ async def request_otp(
     per_phone = await db.scalar(
         select(func.count()).select_from(OtpCode).where(OtpCode.target == phone, OtpCode.created_at >= hour_ago)
     )
-    if per_phone >= s.otp_max_per_phone_hour:
+    if per_phone >= s.otp_max_per_phone_hour and review_code is None:
         raise TooManyRequests(
             "OTP_LIMIT", "Kod juda ko'p so'raldi. 1 soatdan keyin urinib ko'ring", details={"retry_after": 3600}
         )
@@ -54,7 +57,7 @@ async def request_otp(
     await db.execute(
         update(OtpCode).where(OtpCode.target == phone, OtpCode.consumed_at.is_(None)).values(consumed_at=now)
     )
-    code = generate_otp(s.otp_length)
+    code = review_code or generate_otp(s.otp_length)
     db.add(
         OtpCode(
             target=phone,
@@ -66,7 +69,8 @@ async def request_otp(
     )
     await db.flush()
     # Kod yetkazilmasa saqlanmaydi (tranzaksiya commit qilinmaydi)
-    await deliver(phone, code)
+    if review_code is None:
+        await deliver(phone, code)
     await db.commit()
 
     return OtpSent(

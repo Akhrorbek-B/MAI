@@ -282,6 +282,15 @@ class _StudentRegisterScreenState extends ConsumerState<StudentRegisterScreen> {
                 onTap: _pickDate,
                 error: _triedSubmit && _birthDate == null ? 'Tanlanishi shart' : _serverErrors['birth_date'],
               ),
+              // Maxfiylik siyosati: 13 yoshgacha bola ota-ona roziligi bilan ro'yxatdan o'tadi
+              if (_birthDate != null && _ageOf(_birthDate!) < 13) ...[
+                const SizedBox(height: 12),
+                const InfoBanner(
+                  tone: StatusTone.info,
+                  icon: Icons.family_restroom_rounded,
+                  text: "13 yoshga to'lmagansiz — ro'yxatdan o'tishni ota-onangiz yoki ustozingiz bilan birga qiling.",
+                ),
+              ],
               const SizedBox(height: 20),
               Text('Jins', style: context.text.titleMedium),
               const SizedBox(height: 8),
@@ -496,4 +505,10 @@ class _TeacherRegisterScreenState extends ConsumerState<TeacherRegisterScreen> {
       ),
     );
   }
+}
+
+int _ageOf(DateTime birth) {
+  final now = DateTime.now();
+  final hadBirthday = now.month > birth.month || (now.month == birth.month && now.day >= birth.day);
+  return now.year - birth.year - (hadBirthday ? 0 : 1);
 }

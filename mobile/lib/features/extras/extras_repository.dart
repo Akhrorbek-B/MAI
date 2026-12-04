@@ -135,6 +135,27 @@ class ExtrasRepository {
         return SupportMessage.fromJson(r.data!);
       });
 
+  /// Shikoyat: AI javobi ([kind]='ai') yoki chatdagi xabar/foydalanuvchi ([kind]='chat').
+  /// Admin panelning "Murojaatlar" bo'limiga tushadi; javob "Yordam va taklif"da ko'rinadi
+  Future<void> sendReport({
+    required String kind,
+    required String reason,
+    String? comment,
+    String? source,
+    String? content,
+    String? conversationId,
+    String? messageId,
+  }) =>
+      guard(() => _dio.post<void>('/reports', data: {
+            'kind': kind,
+            'reason': reason,
+            if (comment != null && comment.trim().isNotEmpty) 'comment': comment.trim(),
+            'source': ?source,
+            if (content != null) 'content': content.length > 6000 ? content.substring(0, 6000) : content,
+            'conversation_id': ?conversationId,
+            'message_id': ?messageId,
+          }));
+
   Future<JetonWallet> wallet() => guard(() async {
         final r = await _dio.get<Map<String, dynamic>>('/teachers/jetons');
         return JetonWallet.fromJson(r.data!);

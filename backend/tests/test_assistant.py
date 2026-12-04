@@ -113,3 +113,56 @@ async def test_new_tools_below_threshold_topics_and_create(client, monkeypatch):
     assert created["status"] == "review" and len(created["items"]) == 12
     tasks = (await client.get("/api/v1/student/assignments", headers=s1)).json()
     assert made["assignment_id"] not in [x["id"] for x in tasks]
+
+
+async def test_assistant_daily_limit_is_5(client):
+    t, g, (s,) = await _setup(client, 1)
+    q = (await client.get("/api/v1/teachers/me/assistant/quota", headers=t)).json()
+    assert q == {"used": 0, "limit": 5, "remaining": 5}
+
+    for i in range(5):
+        r = await client.post(
+            "/api/v1/teachers/me/assistant",
+            headers=t,
+            json={"messages": [{"role": "user", "content": f"Savol {i + 1}"}]},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["quota"] == {"used": i + 1, "limit": 5, "remaining": 4 - i}
+
+    # 6-savol rad etilishi kerak (429)
+    r6 = await client.post(
+        "/api/v1/teachers/me/assistant",
+        headers=t,
+        json={"messages": [{"role": "user", "content": "6-savol"}]},
+    )
+    assert r6.status_code == 429
+    assert r6.json()["error"]["code"] == "ASSISTANT_DAILY_LIMIT"
+
+    q_end = (await client.get("/api/v1/teachers/me/assistant/quota", headers=t)).json()
+    assert q_end == {"used": 5, "limit": 5, "remaining": 0}
+
+    # Boshqa ustozga limit alohida hisoblanadi
+    other_t = await make_teacher(client)
+    q_other = (await client.get("/api/v1/teachers/me/assistant/quota", headers=other_t)).json()
+    assert q_other == {"used": 0, "limit": 5, "remaining": 5}
+
+
+def test_prepare_image_for_ai_downscales_large_photo():
+    import io
+    from PIL import Image as PilImage
+    from app.ai.provider import Image, _prepare_image_for_ai
+
+    big = PilImage.new("RGB", (3200, 2400), (245, 245, 245))
+    # Shovqin qo'shamizki fayl 40 KB dan katta bo'lsin
+    for x in range(0, 3200, 4):
+        for y in range(0, 2400, 4):
+            big.putpixel((x, y), ((x * 7) % 256, (y * 11) % 256, ((x + y) * 3) % 256))
+    buf = io.BytesIO()
+    big.save(buf, format="PNG")
+    raw = buf.getvalue()
+    assert len(raw) > 40_000
+
+    res = _prepare_image_for_ai(Image(data=raw, mime="image/png"))
+    im = PilImage.open(io.BytesIO(res.data))
+    assert max(im.size) <= 1600
+    assert res.mime == "image/jpeg"

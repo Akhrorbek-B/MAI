@@ -33,6 +33,9 @@ class ConversationOut(Schema):
     # Qarshi tomon qachon o'qigani — "o'qildi" belgisi uchun
     peer_read_at: datetime | None
     can_send: bool
+    # Suhbat bloklangan (kim bloklagani — blocked_by_me)
+    blocked: bool = False
+    blocked_by_me: bool = False
 
 
 class MessageOut(Schema):
@@ -64,7 +67,9 @@ def conversation_out(c: Conversation, me: User, *, can_send: bool = True) -> Con
         last_from_me=c.last_sender_id == me.id,
         unread=c.teacher_unread if is_teacher else c.student_unread,
         peer_read_at=c.student_read_at if is_teacher else c.teacher_read_at,
-        can_send=can_send,
+        can_send=can_send and c.blocked_by is None,
+        blocked=c.blocked_by is not None,
+        blocked_by_me=c.blocked_by == me.id,
     )
 
 
@@ -116,3 +121,17 @@ async def send_message(conv_id: uuid.UUID, body: SendIn, user: CurrentUser, db: 
 async def read(conv_id: uuid.UUID, user: CurrentUser, db: DB) -> None:
     c = await chat.get_own(db, user, conv_id)
     await chat.mark_read(db, user, c)
+
+
+@router.post("/chats/{conv_id}/block", response_model=ConversationOut)
+async def block(conv_id: uuid.UUID, user: CurrentUser, db: DB) -> ConversationOut:
+    c = await chat.get_own(db, user, conv_id)
+    await chat.set_blocked(db, user, c, True)
+    return conversation_out(c, user, can_send=await chat.can_chat(db, c.teacher_id, c.student_id))
+
+
+@router.post("/chats/{conv_id}/unblock", response_model=ConversationOut)
+async def unblock(conv_id: uuid.UUID, user: CurrentUser, db: DB) -> ConversationOut:
+    c = await chat.get_own(db, user, conv_id)
+    await chat.set_blocked(db, user, c, False)
+    return conversation_out(c, user, can_send=await chat.can_chat(db, c.teacher_id, c.student_id))

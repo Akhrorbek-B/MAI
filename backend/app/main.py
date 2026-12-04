@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from html import escape
 
 from pathlib import Path
 
@@ -31,6 +32,33 @@ async def lifespan(_: FastAPI):
     sweeper.cancel()
 
 
+LEGAL_UPDATED = "2026-yil 4-dekabr"
+_LEGAL_TITLES = {"privacy": "Maxfiylik siyosati", "terms": "Foydalanish shartlari", "delete-account": "Akkauntni o‘chirish"}
+
+
+def _legal_pages(support_email: str) -> dict[str, str]:
+    folder = Path(__file__).parent / "legal"
+    base = (folder / "_base.html").read_text(encoding="utf-8")
+    support = (
+        f'<a href="mailto:{escape(support_email)}">{escape(support_email)}</a> yoki ilovadagi «Yordam va taklif» bo‘limi'
+        if support_email
+        else "ilovadagi <strong>Sozlamalar → Yordam va taklif</strong> bo‘limi"
+    )
+    pages = {}
+    for slug, title in _LEGAL_TITLES.items():
+        content = (folder / f"{slug}.html").read_text(encoding="utf-8")
+        content = content.replace("{{SUPPORT}}", support).replace("{{UPDATED}}", LEGAL_UPDATED)
+        pages[slug] = base.replace("{{TITLE}}", title).replace("{{CONTENT}}", content)
+    return pages
+
+
+def _html_page(html: str):
+    async def page() -> HTMLResponse:
+        return HTMLResponse(html, headers={"Cache-Control": "public, max-age=600"})
+
+    return page
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -51,6 +79,11 @@ def create_app() -> FastAPI:
     @app.get("/admin", include_in_schema=False)
     async def admin_panel() -> HTMLResponse:
         return HTMLResponse(admin_html, headers={"Cache-Control": "no-store"})
+
+    # Huquqiy sahifalar (Google Play listingi va ilova shu havolalarni ko'rsatadi)
+    legal_pages = _legal_pages(settings.support_email)
+    for slug, html in legal_pages.items():
+        app.add_api_route(f"/{slug}", _html_page(html), methods=["GET"], include_in_schema=False)
 
     @app.get("/health", include_in_schema=False)
     async def health() -> dict:

@@ -1,5 +1,5 @@
 name: mentor_ai
-description: "A new Flutter project."
+description: "Mentor AI — uy vazifalarini AI tekshiradigan ta'lim ilovasi"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -54,6 +54,7 @@ dependencies:
   path_provider: ^2.1.6
   package_info_plus: ^10.2.1
   google_sign_in: ^7.2.0
+  url_launcher: ^6.3.3
 dev_dependencies:
   flutter_test:
     sdk: flutter

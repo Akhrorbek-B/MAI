@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/links.dart';
 import '../../../core/widgets/app_logo.dart';
 import '../application/auth_controller.dart';
 import '../application/sign_in_flow.dart';
@@ -140,6 +142,8 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> with TickerProvid
                             ),
                           ),
                         ),
+                        const SizedBox(height: 4),
+                        _reveal(0.66, const _LegalNote()),
                         const SizedBox(height: 8),
                       ],
                     ),
@@ -150,6 +154,45 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> with TickerProvid
           ),
         ],
       ),
+    );
+  }
+}
+
+/// "Davom etib, shartlarga rozilik bildirasiz" — havolalar ilova ichidagi brauzerda ochiladi
+class _LegalNote extends StatefulWidget {
+  const _LegalNote();
+
+  @override
+  State<_LegalNote> createState() => _LegalNoteState();
+}
+
+class _LegalNoteState extends State<_LegalNote> {
+  late final _terms = TapGestureRecognizer()..onTap = () => openLink(context, LegalLinks.terms);
+  late final _privacy = TapGestureRecognizer()..onTap = () => openLink(context, LegalLinks.privacy);
+
+  @override
+  void dispose() {
+    _terms.dispose();
+    _privacy.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = context.colors.onSurfaceVariant;
+    final link = TextStyle(color: context.colors.primary, fontWeight: FontWeight.w600);
+    return Text.rich(
+      TextSpan(
+        style: context.text.bodySmall?.copyWith(color: muted, height: 1.5),
+        children: [
+          const TextSpan(text: 'Davom etib, '),
+          TextSpan(text: 'Foydalanish shartlari', style: link, recognizer: _terms),
+          const TextSpan(text: ' va '),
+          TextSpan(text: 'Maxfiylik siyosati', style: link, recognizer: _privacy),
+          const TextSpan(text: 'ga rozilik bildirasiz'),
+        ],
+      ),
+      textAlign: TextAlign.center,
     );
   }
 }

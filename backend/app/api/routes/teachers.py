@@ -1,19 +1,22 @@
+from datetime import UTC
 from typing import Literal
 
 from fastapi import APIRouter, Query
 from pydantic import Field
 
 from app.api.deps import DB, CurrentTeacher
+from app.core.config import get_settings
 from app.core.security import utcnow
 from app.schemas.groups import OnboardingIn, OnboardingOut, PlanUsageOut
 from app.ai.assistant import get_assistant
-from app.ai.provider import AiError
+from app.ai.provider import AiError, Usage
 from app.core.errors import AppError
 from app.schemas.common import Schema
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.models import Plan, PlanRequest
+from app.models import AiRun, Plan, PlanRequest
 from app.services import onboarding, plans, promo
+from app.services.assignments import TASHKENT, _log_run
 from app.services.assistant_tools import AssistantTools
 from app.services.dashboard import teacher_dashboard
 
@@ -62,23 +65,68 @@ class AssistantIn(Schema):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
 
 
+def _today_start_utc():
+    """Toshkent vaqti bilan bugungi kun boshi (00:00), UTC da."""
+    local = utcnow().astimezone(TASHKENT)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+
+
+async def _assistant_used_today(db: DB, teacher_id) -> int:
+    return int(
+        await db.scalar(
+            select(func.count())
+            .select_from(AiRun)
+            .where(
+                AiRun.kind == "assistant",
+                AiRun.teacher_id == teacher_id,
+                AiRun.success.is_(True),
+                AiRun.created_at >= _today_start_utc(),
+            )
+        )
+        or 0
+    )
+
+
+@router.get("/me/assistant/quota")
+async def assistant_quota(teacher: CurrentTeacher, db: DB) -> dict:
+    """Bugungi AI yordamchi savollari limiti va qolgan soni."""
+    limit = get_settings().ai_assistant_daily_limit
+    used = await _assistant_used_today(db, teacher.id)
+    return {"used": used, "limit": limit, "remaining": max(0, limit - used)}
+
+
 @router.post("/me/assistant")
 async def assistant(body: AssistantIn, teacher: CurrentTeacher, db: DB) -> dict:
     """AI yordamchi: o'quvchi va guruhlar haqidagi savollarga aniq raqamlar bilan javob."""
     history = [m.model_dump() for m in body.messages[-12:]]
     if history[-1]["role"] != "user":
         raise AppError("LAST_MESSAGE_NOT_USER", "Oxirgi xabar savol bo'lishi kerak", 422)
+    limit = get_settings().ai_assistant_daily_limit
+    used = await _assistant_used_today(db, teacher.id)
+    if used >= limit:
+        raise AppError(
+            "ASSISTANT_DAILY_LIMIT",
+            f"Bugungi {limit} ta savol limitingiz tugadi. Ertaga yana so'rashingiz mumkin.",
+            429,
+            details={"used": used, "limit": limit, "remaining": 0},
+        )
     tools = AssistantTools(db, teacher)
     try:
         r = await get_assistant().reply(tools, history)
     except AiError as exc:
-        raise AppError("AI_UNAVAILABLE", str(exc), 503) from exc
-    if r.usage is not None:
-        from app.services.assignments import _log_run
-
-        await _log_run(db, "assistant", r.usage, teacher_id=teacher.id)
+        await _log_run(db, "assistant", None, teacher_id=teacher.id, error=str(exc))
         await db.commit()
-    return {"reply": r.text, "attachments": r.attachments, "tools": r.tool_calls}
+        raise AppError("AI_UNAVAILABLE", str(exc), 503) from exc
+    usage = r.usage or Usage(provider=get_settings().ai_provider, model=get_settings().ai_provider)
+    await _log_run(db, "assistant", usage, teacher_id=teacher.id)
+    await db.commit()
+    used += 1
+    return {
+        "reply": r.text,
+        "attachments": r.attachments,
+        "tools": r.tool_calls,
+        "quota": {"used": used, "limit": limit, "remaining": max(0, limit - used)},
+    }
 
 
 @router.get("/plans")

@@ -7,6 +7,8 @@ from app.api.presenters import active_edit_grant, me_out
 from app.core.errors import AppError, Forbidden
 from app.core.security import utcnow
 from app.models import Role
+from app.schemas.common import Message
+from app.services.account import delete_account
 from app.services.onboarding import build_ai_context
 from app.services.storage import check_size, get_storage, sniff_image
 from app.schemas.auth import MeOut, MeUpdateIn, StudentProfileUpdateIn
@@ -33,6 +35,13 @@ async def update_me(body: MeUpdateIn, user: CurrentUser, db: DB) -> MeOut:
             user.teacher.ai_context = build_ai_context(user.full_name, user.teacher.onboarding_answers)
     await db.commit()
     return await me_out(db, user)
+
+
+@router.delete("/me", response_model=Message)
+async def delete_me(user: CurrentUser, db: DB) -> Message:
+    """Akkauntni va unga bog'liq barcha ma'lumotlarni butunlay o'chiradi (qaytarib bo'lmaydi)."""
+    await delete_account(db, user)
+    return Message()
 
 
 @router.post("/me/avatar", response_model=MeOut)

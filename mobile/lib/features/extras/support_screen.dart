@@ -14,6 +14,12 @@ const _kinds = {
   'bug': ('Xato', Icons.bug_report_outlined),
 };
 
+/// Shikoyatlar ham shu ro'yxatda (admin javobi ko'rinishi uchun), lekin yangi murojaat turi sifatida tanlanmaydi
+const _reportKinds = {
+  'report_ai': ('AI javobidan shikoyat', Icons.flag_outlined),
+  'report_chat': ('Chatdan shikoyat', Icons.flag_outlined),
+};
+
 /// "Yordam va taklif": foydalanuvchi jamoaga yozadi, javob shu yerda ko'rinadi
 class SupportScreen extends ConsumerStatefulWidget {
   const SupportScreen({super.key});
@@ -148,9 +154,9 @@ class _MessageCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(_kinds[m.kind]?.$2 ?? Icons.chat_outlined, size: 18, color: context.colors.primary),
+                Icon((_kinds[m.kind] ?? _reportKinds[m.kind])?.$2 ?? Icons.chat_outlined, size: 18, color: context.colors.primary),
                 const SizedBox(width: 6),
-                Text(_kinds[m.kind]?.$1 ?? m.kind, style: context.text.labelLarge),
+                Text((_kinds[m.kind] ?? _reportKinds[m.kind])?.$1 ?? m.kind, style: context.text.labelLarge),
                 const SizedBox(width: 8),
                 Text(formatDateUz(m.createdAt),
                     style: context.text.bodySmall?.copyWith(color: context.appColors.muted)),

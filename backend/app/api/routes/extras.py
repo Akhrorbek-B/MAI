@@ -8,9 +8,10 @@ from pydantic import Field
 from sqlalchemy import select
 
 from app.api.deps import DB, CurrentTeacher, CurrentUser
-from app.models import JetonOrder, SupportMessage
+from app.core.errors import NotFound
+from app.models import ChatMessage, JetonOrder, SupportMessage
 from app.schemas.common import Schema
-from app.services import jetons, site
+from app.services import chat, jetons, site
 
 router = APIRouter(tags=["extras"])
 
@@ -44,6 +45,61 @@ async def my_support(user: CurrentUser, db: DB) -> list[dict]:
         .order_by(SupportMessage.created_at.desc()).limit(50)
     )
     return [support_out(m) for m in rows]
+
+
+# ---------------------------------------------------------------- Shikoyatlar (Google Play talabi)
+# AI javobi yoki chatdagi xabar/foydalanuvchi ustidan. Admin panelning "Murojaatlar" bo'limiga tushadi.
+
+REPORT_REASONS = {
+    "offensive": "Haqoratli yoki nomaqbul",
+    "wrong": "Noto'g'ri yoki chalg'ituvchi",
+    "harmful": "Xavfli yoki zararli",
+    "spam": "Spam yoki bezovta qilish",
+    "other": "Boshqa",
+}
+
+
+class ReportIn(Schema):
+    kind: Literal["ai", "chat"]
+    reason: Literal["offensive", "wrong", "harmful", "spam", "other"]
+    comment: str | None = Field(default=None, max_length=1000)
+    # AI: qaysi joy (assistant | explain) va javob matni
+    source: str | None = Field(default=None, max_length=32)
+    content: str | None = Field(default=None, max_length=6000)
+    # Chat: suhbat va (ixtiyoriy) aniq xabar
+    conversation_id: uuid.UUID | None = None
+    message_id: uuid.UUID | None = None
+
+
+@router.post("/reports", status_code=201)
+async def send_report(body: ReportIn, user: CurrentUser, db: DB) -> dict:
+    lines = [f"Sabab: {REPORT_REASONS[body.reason]}"]
+    if body.comment and body.comment.strip():
+        lines.append(f"Izoh: {body.comment.strip()}")
+    if body.kind == "ai":
+        where = {"assistant": "AI yordamchi", "explain": "«Nega?» tushuntirishi"}.get(body.source or "", body.source or "AI")
+        lines += [f"Joy: {where}", "", "AI javobi:", (body.content or "").strip() or "—"]
+    else:
+        if body.conversation_id is None:
+            raise NotFound("CHAT_NOT_FOUND", "Suhbat topilmadi")
+        conv = await chat.get_own(db, user, body.conversation_id)
+        peer = conv.student if user.id == conv.teacher_id else conv.teacher
+        lines.append(f"Kim ustidan: {peer.full_name} ({peer.role}, id {peer.id})")
+        # Matn serverdan olinadi — shikoyatchi xabarni o'zgartirib yubora olmaydi
+        q = select(ChatMessage).where(ChatMessage.conversation_id == conv.id, ChatMessage.sender_id == peer.id)
+        if body.message_id is not None:
+            msgs = list(await db.scalars(q.where(ChatMessage.id == body.message_id)))
+            if not msgs:
+                raise NotFound("MESSAGE_NOT_FOUND", "Xabar topilmadi")
+        else:
+            msgs = list(await db.scalars(q.order_by(ChatMessage.created_at.desc()).limit(10)))[::-1]
+        lines += ["", "Xabar(lar):"] + ([f"[{m.created_at:%Y-%m-%d %H:%M}] {m.text}" for m in msgs] or ["—"])
+    text = "\n".join(lines)[:8000]
+    m = SupportMessage(user_id=user.id, kind=f"report_{body.kind}", text=text)
+    db.add(m)
+    await db.commit()
+    await db.refresh(m)
+    return support_out(m)
 
 
 # ---------------------------------------------------------------- O'qituvchi jetonlari

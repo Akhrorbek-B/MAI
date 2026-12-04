@@ -1,0 +1,102 @@
+  <h1>Akkauntni o‘chirish</h1>
+  <p class="muted">Mentor AI akkauntingizni va unga bog‘liq barcha ma’lumotlarni butunlay o‘chirish</p>
+
+  <p><strong>Ilovada:</strong> Profil → Sozlamalar → <strong>Akkauntni o‘chirish</strong>.<br>
+  Ilovaga kira olmasangiz yoki u o‘chirilgan bo‘lsa — quyidagi shakldan foydalaning.</p>
+
+  <div class="card">
+    <h3>Nima o‘chiriladi</h3>
+    <ul>
+      <li>profil: ism, telefon/email, tug‘ilgan sana, jins, profil rasmi;</li>
+      <li>o‘qituvchi: guruhlar, vazifalar, kitoblar va o‘quvchilarning shu vazifalar bo‘yicha ishlari;</li>
+      <li>o‘quvchi: topshirilgan ishlar va ularning rasmlari, baholar, XP va nishonlar, guruh a’zoligi;</li>
+      <li>chat yozishmalari, murojaatlar, tarif va buyurtmalar tarixi, barcha qurilmalardagi sessiyalar.</li>
+    </ul>
+    <p class="muted">O‘chirish darhol amalga oshadi va qaytarib bo‘lmaydi.</p>
+  </div>
+
+  <div class="card" id="form-card">
+    <div class="tabs" role="tablist">
+      <button type="button" class="active" data-tab="email">Email</button>
+      <button type="button" data-tab="phone">Telefon</button>
+    </div>
+
+    <form id="step1">
+      <label for="target" id="target-label">Akkauntingiz emaili</label>
+      <input id="target" name="target" type="email" autocomplete="email" placeholder="ism@gmail.com" required>
+      <button type="submit" id="send-btn">Tasdiqlash kodini olish</button>
+    </form>
+
+    <form id="step2" hidden>
+      <p><span id="sent-to"></span> manziliga 6 xonali kod yuborildi.</p>
+      <label for="code">Kod</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{4,8}" maxlength="8" placeholder="123456" required>
+      <label style="font-weight:400;display:flex;gap:10px;align-items:flex-start">
+        <input type="checkbox" id="agree" style="width:auto;margin-top:5px" required>
+        <span>Akkauntim va barcha ma’lumotlarim butunlay o‘chirilishini tushunaman</span>
+      </label>
+      <button type="submit" class="danger" id="delete-btn">Akkauntni o‘chirish</button>
+      <button type="button" id="back-btn" style="background:transparent;color:var(--primary);padding-left:0">← Manzilni o‘zgartirish</button>
+    </form>
+
+    <div id="msg" class="msg" role="status" aria-live="polite"></div>
+  </div>
+
+  <p class="muted">Muammo bo‘lsa: {{SUPPORT}}.</p>
+
+<script>
+(() => {
+  const API = "/api/v1";
+  let mode = "email", target = "";
+  const $ = (id) => document.getElementById(id);
+  const say = (text, ok) => { const m = $("msg"); m.textContent = text || ""; m.className = "msg " + (ok ? "ok" : "err"); };
+
+  async function call(path, body) {
+    const r = await fetch(API + path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((data.error && data.error.message) || "Xatolik yuz berdi. Keyinroq urinib ko‘ring");
+    return data;
+  }
+
+  document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
+    mode = b.dataset.tab;
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    const input = $("target");
+    input.value = "";
+    input.type = mode === "email" ? "email" : "tel";
+    input.autocomplete = mode === "email" ? "email" : "tel";
+    input.placeholder = mode === "email" ? "ism@gmail.com" : "+998 90 123 45 67";
+    $("target-label").textContent = mode === "email" ? "Akkauntingiz emaili" : "Akkauntingiz telefon raqami";
+    say("");
+  });
+
+  $("step1").onsubmit = async (e) => {
+    e.preventDefault();
+    target = $("target").value.trim();
+    if (!target) return;
+    $("send-btn").disabled = true; say("");
+    try {
+      await call(mode === "email" ? "/auth/email/request" : "/auth/otp/request", mode === "email" ? {email: target} : {phone: target});
+      $("sent-to").textContent = target;
+      $("step1").hidden = true; $("step2").hidden = false; $("code").focus();
+    } catch (err) { say(err.message); }
+    finally { $("send-btn").disabled = false; }
+  };
+
+  $("back-btn").onclick = () => { $("step2").hidden = true; $("step1").hidden = false; say(""); };
+
+  $("step2").onsubmit = async (e) => {
+    e.preventDefault();
+    if (!$("agree").checked) return say("Tasdiqlash belgisini qo‘ying");
+    $("delete-btn").disabled = true; say("");
+    try {
+      const body = {code: $("code").value.trim()};
+      body[mode] = target;
+      const res = await call("/auth/delete-account", body);
+      $("step2").hidden = true;
+      document.querySelector(".tabs").hidden = true;
+      say(res.message || "Akkaunt o‘chirildi", true);
+    } catch (err) { say(err.message); $("delete-btn").disabled = false; }
+  };
+})();
+</script>

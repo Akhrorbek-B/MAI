@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} — Mentor AI</title>
+<meta name="robots" content="index,follow">
+<link rel="icon" href="/assets/img/mark.png">
+<style>
+  :root { --bg:#07071a; --card:#0f0f2a; --text:#eeeefb; --text-2:#b9b9d6; --muted:#8a8aac; --primary:#818cf8;
+          --border:rgba(255,255,255,.09); --danger:#fb7185; --ok:#34d399; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f7fb; --card:#ffffff; --text:#0f172a; --text-2:#334155; --muted:#64748b; --primary:#4f46e5;
+            --border:#e2e8f0; --danger:#e11d48; --ok:#059669; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text-2);
+         font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,Manrope,sans-serif; }
+  .wrap { max-width:760px; margin:0 auto; padding:28px 20px 64px; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:28px; }
+  header a { display:flex; align-items:center; gap:10px; color:var(--text); text-decoration:none; font-weight:700; font-size:18px; }
+  header img { width:36px; height:36px; border-radius:10px; }
+  h1 { color:var(--text); font-size:clamp(26px,5vw,34px); line-height:1.2; margin:0 0 6px; letter-spacing:-.02em; }
+  h2 { color:var(--text); font-size:20px; margin:34px 0 8px; }
+  h3 { color:var(--text); font-size:16px; margin:20px 0 4px; }
+  a { color:var(--primary); }
+  .muted { color:var(--muted); font-size:14px; }
+  ul { padding-left:22px; } li { margin:4px 0; }
+  table { width:100%; border-collapse:collapse; font-size:14.5px; margin:10px 0; }
+  th, td { text-align:left; vertical-align:top; padding:9px 10px; border-bottom:1px solid var(--border); }
+  th { color:var(--text); font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:20px; margin:18px 0; }
+  nav.legal { display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:40px; padding-top:18px; border-top:1px solid var(--border); font-size:14px; }
+  label { display:block; color:var(--text); font-weight:600; margin:14px 0 6px; }
+  input { width:100%; font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--border);
+          border-radius:12px; padding:12px 14px; }
+  input:focus { outline:2px solid var(--primary); outline-offset:1px; }
+  button { font:inherit; font-weight:700; border:0; border-radius:12px; padding:12px 18px; cursor:pointer;
+           background:var(--primary); color:#fff; margin-top:16px; }
+  button.danger { background:var(--danger); }
+  button[disabled] { opacity:.55; cursor:default; }
+  .tabs { display:flex; gap:6px; margin-bottom:4px; }
+  .tabs button { margin:0; background:transparent; color:var(--text-2); border:1px solid var(--border); padding:8px 14px; }
+  .tabs button.active { background:var(--primary); color:#fff; border-color:var(--primary); }
+  .msg { margin-top:14px; font-weight:600; } .msg.err { color:var(--danger); } .msg.ok { color:var(--ok); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><a href="/"><img src="/assets/img/mark.png" alt=""><span>Mentor AI</span></a></header>
+{{CONTENT}}
+  <nav class="legal" aria-label="Huquqiy hujjatlar">
+    <a href="/privacy">Maxfiylik siyosati</a>
+    <a href="/terms">Foydalanish shartlari</a>
+    <a href="/delete-account">Akkauntni o‘chirish</a>
+    <a href="/">Bosh sahifa</a>
+  </nav>
+</div>
+</body>
+</html>

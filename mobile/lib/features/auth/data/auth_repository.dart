@@ -128,4 +128,7 @@ class AuthRepository {
       });
 
   Future<void> logout() => guard(() => _dio.post<void>('/auth/logout'));
+
+  /// Akkaunt va unga bog'liq barcha ma'lumotlar serverdan butunlay o'chiriladi
+  Future<void> deleteAccount() => guard(() => _dio.delete<void>('/me'));
 }

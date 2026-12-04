@@ -41,6 +41,8 @@ class Conversation {
     required this.unread,
     this.peerReadAt,
     required this.canSend,
+    this.blocked = false,
+    this.blockedByMe = false,
   });
 
   final String id;
@@ -52,6 +54,10 @@ class Conversation {
   final DateTime? peerReadAt;
   final bool canSend;
 
+  /// Suhbat bloklangan: hech kim yoza olmaydi. [blockedByMe] bo'lsa — men ocha olaman
+  final bool blocked;
+  final bool blockedByMe;
+
   factory Conversation.fromJson(Map<String, dynamic> j) => Conversation(
         id: j['id'] as String,
         peer: ChatPeer.fromJson(j['peer'] as Map<String, dynamic>),
@@ -61,6 +67,8 @@ class Conversation {
         unread: j['unread'] as int,
         peerReadAt: _timeOrNull(j['peer_read_at']),
         canSend: j['can_send'] as bool,
+        blocked: j['blocked'] as bool? ?? false,
+        blockedByMe: j['blocked_by_me'] as bool? ?? false,
       );
 }
 
@@ -120,6 +128,11 @@ class ChatRepository {
   Future<ChatMessage> send(String id, String text) => guard(() async {
         final r = await _dio.post<Map<String, dynamic>>('/chats/$id/messages', data: {'text': text});
         return ChatMessage.fromJson(r.data!);
+      });
+
+  Future<Conversation> setBlocked(String id, bool blocked) => guard(() async {
+        final r = await _dio.post<Map<String, dynamic>>('/chats/$id/${blocked ? 'block' : 'unblock'}');
+        return Conversation.fromJson(r.data!);
       });
 
   Future<void> markRead(String id) => guard(() => _dio.post<void>('/chats/$id/read'));

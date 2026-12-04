@@ -27,6 +27,8 @@ class Conversation(UUIDPk, Timestamps, Base):
     # Qarshi tomon oxirgi marta qachon o'qigan — "o'qildi" belgisi uchun
     teacher_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     student_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Kim bloklagan (ustoz yoki o'quvchi). Bloklangan suhbatga hech kim yoza olmaydi; faqat bloklagan ochadi
+    blocked_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     teacher: Mapped[User] = relationship(foreign_keys=[teacher_id], lazy="selectin")
     student: Mapped[User] = relationship(foreign_keys=[student_id], lazy="selectin")

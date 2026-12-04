@@ -9,6 +9,7 @@ Hammasi bir xil interfeysga ega, shuning uchun qolgan kod qaysi biri ishlayotgan
 
 import asyncio
 import base64
+import io
 import re
 import time
 from dataclasses import dataclass, field
@@ -91,6 +92,38 @@ class AiProvider(Protocol):
     async def explain(self, request: str) -> tuple[Explanation, Usage]: ...
 
 
+def _prepare_image_for_ai(img: Image) -> Image:
+    """AI ga yuborishdan oldin katta telefon rasmlarini kichraytiradi (uzun tomoni <= ai_image_max_side).
+
+    Qo'lyozma 1600 px da ham aniq o'qiladi, lekin kirish tokeni va javob vaqti sezilarli kamayadi.
+    Buzilgan yoki kichik rasmlar o'z holicha qoldiriladi.
+    """
+    max_side = get_settings().ai_image_max_side
+    if max_side <= 0 or len(img.data) < 40_000:
+        return img
+    try:
+        from PIL import Image as PilImage, ImageOps
+
+        im = PilImage.open(io.BytesIO(img.data))
+        im = ImageOps.exif_transpose(im)
+        w, h = im.size
+        resized = max(w, h) > max_side
+        if not resized and img.mime == "image/jpeg" and len(img.data) <= 600_000:
+            return img
+        if resized:
+            im.thumbnail((max_side, max_side), PilImage.LANCZOS)
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=85, optimize=True)
+        out = buf.getvalue()
+        if resized or len(out) < len(img.data):
+            return Image(data=out, mime="image/jpeg")
+    except Exception:
+        pass
+    return img
+
+
 def _strict_json_schema(model_cls) -> dict:
     """OpenAI Structured Outputs (`strict: True`) uchun sxemadagi har bir obektga
     `additionalProperties: False` va to'liq `required` ro'yxatini qo'shadi."""
@@ -122,12 +155,13 @@ class OpenAIProvider:
         self.retry_base_seconds = 2.0
         self.fallback = GeminiProvider() if s.gemini_api_key else None
 
-    async def _generate(self, *, system: str, content: list[dict], schema, effort: str = "low"):
+    async def _generate(self, *, system: str, content: list[dict], schema, effort: str = "low", max_output_tokens: int = 4096):
         started = time.monotonic()
         payload = {
             "model": self.model,
             "instructions": system,
             "reasoning": {"effort": effort},
+            "max_output_tokens": max_output_tokens,
             "input": [{"role": "user", "content": content}],
             "text": {
                 "format": {
@@ -207,6 +241,7 @@ class OpenAIProvider:
 
     @staticmethod
     def _image(img: Image) -> dict:
+        img = _prepare_image_for_ai(img)
         b64 = base64.standard_b64encode(img.data).decode()
         return {"type": "input_image", "image_url": f"data:{img.mime};base64,{b64}"}
 
@@ -217,7 +252,7 @@ class OpenAIProvider:
             {"type": "input_text", "text": prompts.extract_request(subject, problems_hint)},
         ]
         try:
-            return await self._generate(system=prompts.EXTRACT_SYSTEM, content=content, schema=ExtractedItems, effort="medium")
+            return await self._generate(system=prompts.EXTRACT_SYSTEM, content=content, schema=ExtractedItems, effort="medium", max_output_tokens=8192)
         except AiError:
             if self.fallback:
                 return await self.fallback.extract_from_pdf(pdf, subject, problems_hint)
@@ -226,7 +261,7 @@ class OpenAIProvider:
     async def extract_from_images(self, images, subject):
         content = [*(self._image(i) for i in images), {"type": "input_text", "text": prompts.extract_request(subject, None)}]
         try:
-            return await self._generate(system=prompts.EXTRACT_SYSTEM, content=content, schema=ExtractedItems, effort="medium")
+            return await self._generate(system=prompts.EXTRACT_SYSTEM, content=content, schema=ExtractedItems, effort="medium", max_output_tokens=8192)
         except AiError:
             if self.fallback:
                 return await self.fallback.extract_from_images(images, subject)
@@ -235,7 +270,7 @@ class OpenAIProvider:
     async def generate_problems(self, topic, count, difficulty, subject, wishes, teacher_context):
         content = [{"type": "input_text", "text": prompts.generate_request(topic, count, difficulty, subject, wishes, teacher_context)}]
         try:
-            return await self._generate(system=prompts.GENERATE_SYSTEM, content=content, schema=GeneratedSet, effort="medium")
+            return await self._generate(system=prompts.GENERATE_SYSTEM, content=content, schema=GeneratedSet, effort="medium", max_output_tokens=8192)
         except AiError:
             if self.fallback:
                 return await self.fallback.generate_problems(topic, count, difficulty, subject, wishes, teacher_context)
@@ -244,7 +279,7 @@ class OpenAIProvider:
     async def build_rubric(self, title, instructions, subject):
         content = [{"type": "input_text", "text": prompts.rubric_request(title, instructions, subject)}]
         try:
-            return await self._generate(system=prompts.RUBRIC_SYSTEM, content=content, schema=Rubric, effort="none")
+            return await self._generate(system=prompts.RUBRIC_SYSTEM, content=content, schema=Rubric, effort="none", max_output_tokens=1500)
         except AiError:
             if self.fallback:
                 return await self.fallback.build_rubric(title, instructions, subject)
@@ -254,7 +289,7 @@ class OpenAIProvider:
         system = prompts.GRADE_SYSTEM + "\n\n" + prompts.grading_context(ctx)
         content = [*(self._image(i) for i in work), {"type": "input_text", "text": prompts.grade_request(text_answer, len(work))}]
         try:
-            return await self._generate(system=system, content=content, schema=GradeResult, effort="low")
+            return await self._generate(system=system, content=content, schema=GradeResult, effort="low", max_output_tokens=4096)
         except AiError:
             if self.fallback:
                 return await self.fallback.grade(ctx, work, text_answer)
@@ -263,7 +298,7 @@ class OpenAIProvider:
     async def explain(self, request):
         content = [{"type": "input_text", "text": request}]
         try:
-            return await self._generate(system=prompts.EXPLAIN_SYSTEM, content=content, schema=Explanation, effort="none")
+            return await self._generate(system=prompts.EXPLAIN_SYSTEM, content=content, schema=Explanation, effort="none", max_output_tokens=512)
         except AiError:
             if self.fallback:
                 return await self.fallback.explain(request)
@@ -419,6 +454,7 @@ class GeminiProvider:
     def _image(img: Image):
         from google.genai import types
 
+        img = _prepare_image_for_ai(img)
         return types.Part.from_bytes(data=img.data, mime_type=img.mime)
 
     async def extract_from_pdf(self, pdf, subject, problems_hint):

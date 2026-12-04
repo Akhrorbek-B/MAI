@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.schemas.common import BirthDate, PersonName, Schema
 
@@ -35,6 +35,20 @@ class OtpVerifyIn(Schema):
     phone: str = Field(max_length=32)
     code: str = Field(pattern=r"^\d{4,8}$")
     device_name: str | None = Field(default=None, max_length=128)
+
+
+class DeleteAccountIn(Schema):
+    """Veb-sahifadan o'chirish: email YOKI telefon + shu manzilga kelgan kod."""
+
+    email: str | None = Field(default=None, max_length=254)
+    phone: str | None = Field(default=None, max_length=32)
+    code: str = Field(pattern=r"^\d{4,8}$")
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "DeleteAccountIn":
+        if not (self.email or self.phone):
+            raise ValueError("Email yoki telefon raqam kiriting")
+        return self
 
 
 class TokensOut(Schema):

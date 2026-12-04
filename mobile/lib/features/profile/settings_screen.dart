@@ -9,6 +9,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/links.dart';
 import '../../core/widgets/app_widgets.dart';
 import '../auth/application/auth_controller.dart';
 import '../auth/data/auth_models.dart';
@@ -100,6 +101,32 @@ class SettingsScreen extends ConsumerWidget {
           const _Title('Bildirishnomalar'),
           const _NotificationsCard(),
           const SizedBox(height: 22),
+          const _Title("Maxfiylik va ma'lumotlar"),
+          _Group(children: [
+            _Tile(
+              icon: Icons.shield_outlined,
+              color: Palette.info,
+              title: 'Maxfiylik siyosati',
+              subtitle: "Qanday ma'lumot yig'iladi",
+              onTap: () => openLink(context, LegalLinks.privacy),
+            ),
+            _Tile(
+              icon: Icons.description_outlined,
+              color: Palette.info,
+              title: 'Foydalanish shartlari',
+              subtitle: "Ilova qoidalari, shikoyat va bloklash",
+              onTap: () => openLink(context, LegalLinks.terms),
+            ),
+            _Tile(
+              icon: Icons.person_remove_outlined,
+              color: context.appColors.danger,
+              title: "Akkauntni o'chirish",
+              titleColor: context.appColors.danger,
+              subtitle: "Qaytarib bo'lmaydi",
+              onTap: () => _deleteAccount(context, ref, me),
+            ),
+          ]),
+          const SizedBox(height: 22),
           const _Title('Hisob'),
           _Group(children: [
             _Tile(
@@ -136,6 +163,19 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _deleteAccount(BuildContext context, WidgetRef ref, Me me) async {
+    final auth = ref.read(authControllerProvider.notifier);
+    final messenger = ScaffoldMessenger.of(context);
+    final deleted = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DeleteAccountDialog(isTeacher: me.isTeacher),
+    );
+    if (deleted != true) return;
+    // Dialog yopilgach chiqamiz: holat o'zgarishi bilan router kirish ekraniga o'tadi
+    messenger.showSnackBar(const SnackBar(content: Text("Akkauntingiz va barcha ma'lumotlaringiz o'chirildi")));
+    await auth.forgetDevice();
   }
 
   Future<void> _editTeacherName(BuildContext context, WidgetRef ref, Me me) async {
@@ -208,6 +248,84 @@ class _Group extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Akkauntni o'chirishni tasdiqlash: nima yo'qolishini aniq aytadi, "Tushundim" belgilanmaguncha tugma o'chiq
+class _DeleteAccountDialog extends ConsumerStatefulWidget {
+  const _DeleteAccountDialog({required this.isTeacher});
+
+  final bool isTeacher;
+
+  @override
+  ConsumerState<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
+  bool _agree = false;
+  bool _loading = false;
+  String? _error;
+
+  Future<void> _delete() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await ref.read(authRepositoryProvider).deleteAccount();
+      if (mounted) Navigator.of(context).pop(true);
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = errorText(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final danger = context.appColors.danger;
+    final lost = widget.isTeacher
+        ? "guruhlaringiz, vazifalar, kitoblar, o'quvchilarning shu vazifalar bo'yicha ishlari, chat, tarif va jetonlar"
+        : "topshirilgan ishlaringiz, baholar, XP va nishonlar, guruhlardagi a'zolik va chat";
+    return AlertDialog(
+      icon: Icon(Icons.warning_amber_rounded, color: danger, size: 32),
+      title: const Text("Akkauntni o'chirish"),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text("Profilingiz, $lost butunlay o'chiriladi. Buni qaytarib bo'lmaydi."),
+          const SizedBox(height: 8),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: _loading ? null : () => setState(() => _agree = !_agree),
+            child: Row(
+              children: [
+                Checkbox(value: _agree, onChanged: _loading ? null : (v) => setState(() => _agree = v ?? false)),
+                const Expanded(child: Text("Tushundim, hammasi o'chirilsin")),
+              ],
+            ),
+          ),
+          if (_error != null) Text(_error!, style: TextStyle(color: danger)),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _loading ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Bekor qilish'),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: danger),
+          onPressed: _agree && !_loading ? _delete : null,
+          child: _loading
+              ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: danger))
+              : const Text("O'chirish"),
+        ),
+      ],
     );
   }
 }

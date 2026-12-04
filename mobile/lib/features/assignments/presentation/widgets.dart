@@ -12,6 +12,7 @@ import '../../../core/widgets/app_widgets.dart';
 import '../../../core/widgets/math_text.dart';
 import '../data/assignment_models.dart';
 import '../data/assignments_repository.dart';
+import '../../extras/content_report.dart';
 
 /// Tarmoqdagi rasm: yuklanayotganda skelet, xato bo'lsa ikonka (ekran "sakramaydi").
 class NetImage extends StatelessWidget {
@@ -359,7 +360,22 @@ class _ExplanationBox extends StatelessWidget {
             children: [
               Icon(Icons.auto_awesome_rounded, size: 15, color: primary),
               const SizedBox(width: 6),
-              Text('Nega xato?', style: context.text.labelMedium?.copyWith(color: primary, fontWeight: FontWeight.w700)),
+              Expanded(
+                child: Text('Nega xato?',
+                    style: context.text.labelMedium?.copyWith(color: primary, fontWeight: FontWeight.w700)),
+              ),
+              // AI tushuntirishi noto'g'ri yoki nomaqbul bo'lsa — belgilash (Google Play: AI kontenti siyosati)
+              SizedBox.square(
+                dimension: 28,
+                child: IconButton(
+                  tooltip: 'AI javobidan shikoyat qilish',
+                  padding: EdgeInsets.zero,
+                  iconSize: 16,
+                  color: context.colors.onSurfaceVariant,
+                  onPressed: () => reportAiContent(context, source: 'explain', content: text),
+                  icon: const Icon(Icons.flag_outlined),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),

@@ -7,8 +7,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/theme_controller.dart' show sharedPrefsProvider;
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/app_widgets.dart';
+import '../extras/content_report.dart';
 import 'chat_repository.dart';
 
 /// Ustoz ↔ o'quvchi suhbati.
@@ -89,6 +91,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _markRead();
       _poll?.cancel();
       _poll = Timer.periodic(const Duration(seconds: 4), (_) => _fetchNew());
+      // O'quvchi (bola bo'lishi mumkin) birinchi marta chat ochganda — internetda xavfsizlik eslatmasi
+      if (conv.peer.isTeacher) _showSafetyOnce();
     } on Object catch (e) {
       if (mounted) setState(() => _error = e);
     }
@@ -111,6 +115,100 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       if (add.any((m) => !m.fromMe)) _markRead();
     } on Object {
       // Vaqtincha tarmoq xatosi: keyingi so'rovda qayta urinadi
+    }
+  }
+
+  static const _safetyKey = 'chat_safety_seen_v1';
+
+  Future<void> _showSafetyOnce() async {
+    final prefs = ref.read(sharedPrefsProvider);
+    if (prefs.getBool(_safetyKey) ?? false) return;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        icon: Icon(Icons.health_and_safety_outlined, color: context.colors.primary, size: 32),
+        title: const Text('Internetda xavfsiz bo\'ling'),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Bu chat faqat ustozingiz bilan o\'qish haqida gaplashish uchun.'),
+            SizedBox(height: 10),
+            Text('• Uy manzilingiz, parollaringiz va tasdiqlash kodlarini hech kimga yozmang.'),
+            SizedBox(height: 4),
+            Text('• Uchrashishga yoki boshqa ilovaga o\'tishga undashsa — rozi bo\'lmang.'),
+            SizedBox(height: 4),
+            Text('• Biror gap sizni xavotirga solsa, ota-onangizga ayting va ⋮ → «Shikoyat qilish» ni bosing.'),
+          ],
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Tushundim')),
+        ],
+      ),
+    );
+    await prefs.setBool(_safetyKey, true);
+  }
+
+  Future<void> _toggleBlock(Conversation conv) async {
+    final block = !conv.blocked;
+    if (block) {
+      final ok = await confirmDialog(
+        context,
+        title: 'Bloklash',
+        message: '${conv.peer.fullName} sizga yoza olmaydi, siz ham unga yoza olmaysiz. '
+            'Istalgan vaqtda shu menyudan blokdan chiqarishingiz mumkin.',
+        confirmLabel: 'Bloklash',
+        destructive: true,
+      );
+      if (!ok || !mounted) return;
+    }
+    try {
+      final updated = await _repo.setBlocked(conv.id, block);
+      if (!mounted) return;
+      setState(() => _conv = updated);
+      ref.invalidate(chatListProvider);
+      showSnack(context, block ? 'Bloklandi' : 'Blokdan chiqarildi');
+    } on Object catch (e) {
+      if (mounted) showSnack(context, errorText(e), error: true);
+    }
+  }
+
+  Future<void> _messageMenu(ChatMessage m) async {
+    final conv = _conv;
+    if (conv == null) return;
+    HapticFeedback.mediumImpact();
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.copy_rounded),
+              title: const Text('Nusxa olish'),
+              onTap: () => Navigator.pop(context, 'copy'),
+            ),
+            if (!m.fromMe)
+              ListTile(
+                leading: Icon(Icons.flag_outlined, color: context.appColors.danger),
+                title: Text('Shikoyat qilish', style: TextStyle(color: context.appColors.danger)),
+                onTap: () => Navigator.pop(context, 'report'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'copy') {
+      await Clipboard.setData(ClipboardData(text: m.text));
+      if (mounted) showSnack(context, 'Nusxa olindi');
+    } else if (action == 'report') {
+      await reportChat(context, conversationId: conv.id, messageId: m.id);
     }
   }
 
@@ -207,6 +305,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   ),
                 ),
               ),
+        actions: [
+          if (conv != null)
+            PopupMenuButton<String>(
+              tooltip: 'Boshqa amallar',
+              onSelected: (v) {
+                if (v == 'report') reportChat(context, conversationId: conv.id);
+                if (v == 'block') _toggleBlock(conv);
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'report',
+                  child: ListTile(leading: Icon(Icons.flag_outlined), title: Text('Shikoyat qilish'), contentPadding: EdgeInsets.zero),
+                ),
+                if (!conv.blocked || conv.blockedByMe)
+                  PopupMenuItem(
+                    value: 'block',
+                    child: ListTile(
+                      leading: Icon(conv.blocked ? Icons.lock_open_rounded : Icons.block_rounded),
+                      title: Text(conv.blocked ? 'Blokdan chiqarish' : 'Bloklash'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+              ],
+            ),
+        ],
       ),
       body: _error != null
           ? ErrorRetry(error: _error!, onRetry: _load)
@@ -215,7 +338,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
               : Column(
                   children: [
                     Expanded(child: _buildList(context, conv)),
-                    if (conv.canSend)
+                    if (conv.blocked)
+                      SafeArea(
+                        top: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InfoBanner(
+                                tone: StatusTone.neutral,
+                                icon: Icons.block_rounded,
+                                text: conv.blockedByMe
+                                    ? "Siz bu suhbatni bloklagansiz — yangi xabar yuborib bo'lmaydi"
+                                    : "Suhbatdoshingiz suhbatni cheklagan — yangi xabar yuborib bo'lmaydi",
+                              ),
+                              if (conv.blockedByMe)
+                                TextButton.icon(
+                                  onPressed: () => _toggleBlock(conv),
+                                  icon: const Icon(Icons.lock_open_rounded),
+                                  label: const Text('Blokdan chiqarish'),
+                                ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (conv.canSend)
                       _Composer(controller: _input, onSend: _send)
                     else
                       SafeArea(
@@ -266,6 +414,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         mine: m.fromMe,
         time: m.createdAt,
         tail: tail,
+        onLongPress: () => _messageMenu(m),
         status: identical(m, lastMine) ? (read ? _Status.read : _Status.sent) : null,
       ));
       if (prev == null || !_sameDay(prev.createdAt, m.createdAt)) items.add(_DayChip(day: m.createdAt));
@@ -303,6 +452,7 @@ class _Bubble extends StatelessWidget {
     this.status,
     this.failed = false,
     this.onRetry,
+    this.onLongPress,
   });
 
   final String text;
@@ -312,6 +462,9 @@ class _Bubble extends StatelessWidget {
   final _Status? status;
   final bool failed;
   final VoidCallback? onRetry;
+
+  /// Saqlangan xabar: uzoq bosilganda menyu (nusxa olish, shikoyat qilish)
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -342,7 +495,11 @@ class _Bubble extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.end,
         spacing: 8,
         children: [
-          SelectableText(text, style: TextStyle(color: failed ? context.colors.onSurface : fg, fontSize: 15.5, height: 1.35)),
+          // Uzoq bosish menyusi bo'lsa — oddiy matn (nusxa olish menyuda), aks holda belgilab olinadigan
+          if (onLongPress != null)
+            Text(text, style: TextStyle(color: fg, fontSize: 15.5, height: 1.35))
+          else
+            SelectableText(text, style: TextStyle(color: failed ? context.colors.onSurface : fg, fontSize: 15.5, height: 1.35)),
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Row(
@@ -384,7 +541,9 @@ class _Bubble extends StatelessWidget {
                   ],
                 ),
               )
-            : bubble,
+            : onLongPress != null
+                ? GestureDetector(onLongPress: onLongPress, child: bubble)
+                : bubble,
       ),
     );
   }

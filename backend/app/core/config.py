@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     otp_max_per_phone_hour: int = 5
     otp_max_per_ip_hour: int = 20
     otp_dev_echo: bool = False
+    # Google Play tekshiruvchisi uchun doimiy kodli akkauntlar: "review@mentorai.uz=482915,+998900000001=482915".
+    # Shu manzillarga kod yuborilmaydi, so'rov limiti qo'llanmaydi. Ilova Play'dan o'tgach bo'shatish mumkin
+    review_accounts: str = ""
+    # Maxfiylik siyosati va akkaunt o'chirish sahifalaridagi aloqa emaili (bo'sh bo'lsa — ilovadagi "Yordam")
+    support_email: str = ""
 
     # disabled: SMS provayder ulanmagan — faqat email orqali kirish ishlaydi
     sms_provider: Literal["console", "eskiz", "disabled"] = "console"
@@ -89,6 +94,10 @@ class Settings(BaseSettings):
     gemini_explain_model: str = "gemini-3.5-flash-lite"
     # Bitta o'quvchi bir sutkada ko'pi bilan shuncha "Nega?" so'ray oladi (javob saqlanadi, qayta bosish bepul)
     ai_explain_daily_limit: int = 40
+    # Bitta ustoz bir kunda (Toshkent vaqti) AI yordamchiga ko'pi bilan shuncha savol bera oladi
+    ai_assistant_daily_limit: int = 5
+    # AI ga yuborishdan oldin rasmning uzun tomoni shu o'lchamga kichraytiriladi (px; token tejash uchun)
+    ai_image_max_side: int = 1600
     # Reyting va progress keshi (soniya). O'zgarish bo'lsa shu jarayonda darhol tozalanadi
     stats_cache_seconds: float = 30
     # O'quvchining vazifalar ro'yxati: eng so'nggi shuncha vazifa (bir chorakdan ko'p)
@@ -110,6 +119,16 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.environment == "production"
 
+    @property
+    def review_codes(self) -> dict[str, str]:
+        """{manzil: kod} — manzil kichik harfda (email) yoki "+998..." (telefon)."""
+        out: dict[str, str] = {}
+        for item in self.review_accounts.split(","):
+            target, sep, code = item.strip().partition("=")
+            if sep and target.strip() and code.strip():
+                out[target.strip().lower()] = code.strip()
+        return out
+
     @model_validator(mode="after")
     def _check_production_secrets(self) -> "Settings":
         if self.is_production:
@@ -123,6 +142,9 @@ class Settings(BaseSettings):
                 raise ValueError("Production'da EMAIL_PROVIDER=smtp bo'lishi kerak")
             if self.ai_provider == "fake":
                 raise ValueError("Production'da AI_PROVIDER=openai yoki gemini bo'lishi kerak")
+            for code in self.review_codes.values():
+                if not (code.isdigit() and len(code) == self.otp_length) or len(set(code)) < 3:
+                    raise ValueError(f"REVIEW_ACCOUNTS: kod {self.otp_length} xonali va oson topilmaydigan bo'lsin")
         if self.ai_provider == "openai" and not self.openai_api_key:
             raise ValueError("AI_PROVIDER=openai uchun OPENAI_API_KEY kerak")
         if self.ai_provider == "gemini" and not self.gemini_api_key:

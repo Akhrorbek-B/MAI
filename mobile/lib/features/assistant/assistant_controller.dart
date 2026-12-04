@@ -117,11 +117,26 @@ class ChatMessage {
       );
 }
 
+class AssistantQuota {
+  const AssistantQuota({required this.used, required this.limit, required this.remaining});
+
+  final int used;
+  final int limit;
+  final int remaining;
+
+  factory AssistantQuota.fromJson(Map<String, dynamic> j) => AssistantQuota(
+        used: (j['used'] as num?)?.toInt() ?? 0,
+        limit: (j['limit'] as num?)?.toInt() ?? 5,
+        remaining: (j['remaining'] as num?)?.toInt() ?? 0,
+      );
+}
+
 class ChatState {
-  const ChatState({this.messages = const [], this.sending = false});
+  const ChatState({this.messages = const [], this.sending = false, this.quota});
 
   final List<ChatMessage> messages;
   final bool sending;
+  final AssistantQuota? quota;
 }
 
 /// Suhbat telefon xotirasida saqlanadi: ilovadan chiqib qayta kirganda ham davom etadi.
@@ -139,7 +154,22 @@ class AssistantChat extends Notifier<ChatState> {
     // Boshqa akkauntga kirilsa — o'sha akkauntning suhbati yuklanadi
     final userId = ref.watch(currentUserProvider.select((me) => me?.id));
     _key = userId == null ? null : 'assistant_chat_$userId';
+    if (userId != null) {
+      Future.microtask(refreshQuota);
+    }
     return ChatState(messages: _load());
+  }
+
+  Future<void> refreshQuota() async {
+    try {
+      final data = await guard(() async {
+        final r = await ref.read(dioProvider).get<Map<String, dynamic>>('/teachers/me/assistant/quota');
+        return r.data!;
+      });
+      state = ChatState(messages: state.messages, sending: state.sending, quota: AssistantQuota.fromJson(data));
+    } on Object {
+      // Eski server yoki tarmoq xatosi suhbatga xalaqit bermasin
+    }
   }
 
   List<ChatMessage> _load() {
@@ -163,7 +193,7 @@ class AssistantChat extends Notifier<ChatState> {
   }
 
   void clear() {
-    state = const ChatState();
+    state = ChatState(quota: state.quota);
     final key = _key;
     if (key != null) ref.read(sharedPrefsProvider).remove(key);
   }
@@ -172,7 +202,7 @@ class AssistantChat extends Notifier<ChatState> {
     final q = text.trim();
     if (q.isEmpty || state.sending) return;
     final messages = [...state.messages, ChatMessage(fromUser: true, text: q)];
-    state = ChatState(messages: messages, sending: true);
+    state = ChatState(messages: messages, sending: true, quota: state.quota);
     _save(messages);
 
     final history = [
@@ -182,6 +212,7 @@ class AssistantChat extends Notifier<ChatState> {
     final payload = history.length > _historyLimit ? history.sublist(history.length - _historyLimit) : history;
 
     ChatMessage reply;
+    var nextQuota = state.quota;
     try {
       final data = await guard(() async {
         final r = await ref.read(dioProvider).post<Map<String, dynamic>>(
@@ -192,12 +223,20 @@ class AssistantChat extends Notifier<ChatState> {
             );
         return r.data!;
       });
+      if (data['quota'] is Map) {
+        nextQuota = AssistantQuota.fromJson((data['quota'] as Map).cast<String, dynamic>());
+      }
       reply = ChatMessage(
         fromUser: false,
         text: (data['reply'] as String?)?.trim() ?? '',
         attachmentsRaw: [for (final a in (data['attachments'] as List? ?? const [])) (a as Map).cast<String, dynamic>()],
       );
     } on ApiException catch (e) {
+      if (e.code == 'ASSISTANT_DAILY_LIMIT' && nextQuota != null) {
+        nextQuota = AssistantQuota(used: nextQuota.limit, limit: nextQuota.limit, remaining: 0);
+      } else if (e.code == 'ASSISTANT_DAILY_LIMIT') {
+        nextQuota = const AssistantQuota(used: 5, limit: 5, remaining: 0);
+      }
       reply = ChatMessage(
         fromUser: false,
         failed: true,
@@ -207,7 +246,7 @@ class AssistantChat extends Notifier<ChatState> {
       );
     }
     final updated = [...state.messages, reply];
-    state = ChatState(messages: updated);
+    state = ChatState(messages: updated, quota: nextQuota);
     _save(updated);
   }
 

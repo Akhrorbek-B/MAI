@@ -105,6 +105,8 @@ async def send(db: AsyncSession, me: User, conv: Conversation, text: str) -> Cha
         raise AppError("MESSAGE_EMPTY", "Xabar bo'sh", 422)
     if len(text) > MAX_LEN:
         raise AppError("MESSAGE_TOO_LONG", f"Xabar {MAX_LEN} belgidan oshmasin", 422)
+    if conv.blocked_by is not None:
+        raise Forbidden("CHAT_BLOCKED", "Suhbat bloklangan — yangi xabar yuborib bo'lmaydi")
     if not await can_chat(db, conv.teacher_id, conv.student_id):
         raise Forbidden("CHAT_CLOSED", "O'quvchi endi guruhda emas — yangi xabar yuborib bo'lmaydi")
     now = utcnow()
@@ -148,3 +150,16 @@ async def mark_read(db: AsyncSession, me: User, conv: Conversation) -> None:
     )
     await db.execute(update(Conversation).where(Conversation.id == conv.id).values(**values))
     await db.commit()
+
+
+async def set_blocked(db: AsyncSession, me: User, conv: Conversation, blocked: bool) -> None:
+    """Bloklash: ikki tomon ham yoza olmaydi. Faqat bloklagan kishi blokni olib tashlay oladi."""
+    if blocked:
+        if conv.blocked_by is None:
+            conv.blocked_by = me.id
+    elif conv.blocked_by is not None:
+        if conv.blocked_by != me.id:
+            raise Forbidden("CHAT_BLOCKED_BY_PEER", "Suhbatni suhbatdoshingiz bloklagan")
+        conv.blocked_by = None
+    await db.commit()
+    await db.refresh(conv)

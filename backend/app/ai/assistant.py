@@ -113,6 +113,7 @@ class OpenAIAssistant:
                     "model": self.model,
                     "instructions": instructions,
                     "reasoning": {"effort": "low"},
+                    "max_output_tokens": 1500,
                     "tools": tool_defs,
                     "input": items,
                 }

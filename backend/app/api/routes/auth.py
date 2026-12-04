@@ -21,6 +21,7 @@ from app.core.security import create_registration_token, decode_registration_tok
 from app.models import Role, StudentProfile, TeacherProfile, User
 from app.schemas.auth import (
     AuthOut,
+    DeleteAccountIn,
     EmailRequestIn,
     EmailVerifyIn,
     GoogleIn,
@@ -35,6 +36,7 @@ from app.schemas.auth import (
 )
 from app.schemas.common import Message
 from app.services import google_auth, otp, plans, sessions
+from app.services.account import delete_account
 from app.services.mailer import get_mailer, otp_email
 from app.services.sms import SmsSender, get_sms_sender, otp_message
 
@@ -165,3 +167,20 @@ async def refresh(body: RefreshIn, db: DB) -> TokensOut:
 async def logout(p: CurrentPrincipal, db: DB) -> Message:
     await sessions.revoke_session(db, p.session_id)
     return Message()
+
+
+@router.post("/delete-account", response_model=Message)
+async def delete_account_by_code(body: DeleteAccountIn, db: DB) -> Message:
+    """Ilovasiz o'chirish (veb-sahifa /delete-account): kod avval /email/request yoki /otp/request bilan olinadi."""
+    if body.email:
+        target = normalize_email(body.email)
+        await otp.verify_otp(db, target, body.code)
+        user = await db.scalar(select(User).where(User.email == target))
+    else:
+        target = normalize_uz_phone(body.phone or "")
+        await otp.verify_otp(db, target, body.code)
+        user = await db.scalar(select(User).where(User.phone == target))
+    if user is None:
+        raise AppError("ACCOUNT_NOT_FOUND", "Bu manzil bilan akkaunt topilmadi", 404)
+    await delete_account(db, user)
+    return Message(message="Akkaunt va unga bog'liq barcha ma'lumotlar o'chirildi")

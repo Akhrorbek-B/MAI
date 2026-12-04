@@ -94,6 +94,12 @@ class AuthController extends Notifier<AuthState> {
     state = AuthSignedIn(me);
   }
 
+  /// Akkaunt serverda o'chirilgach: qurilmadagi tokenlar va kesh tozalanadi, kirish ekraniga qaytiladi
+  Future<void> forgetDevice() async {
+    await ref.read(tokenStorageProvider).clear();
+    state = const AuthGuest();
+  }
+
   Future<void> signOut() async {
     try {
       await _repo.logout();
