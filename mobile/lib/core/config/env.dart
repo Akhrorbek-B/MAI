@@ -17,4 +17,10 @@ abstract final class Env {
   /// Google orqali kirish: Google Cloud'dagi "Web" OAuth client ID (backend GOOGLE_CLIENT_IDS bilan bir xil).
   /// Bo'sh bo'lsa, tugma "tez orada" deydi:  --dart-define=GOOGLE_SERVER_CLIENT_ID=...apps.googleusercontent.com
   static const googleServerClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
+
+  /// Ilova ichida tarif va jeton sotish (narx, "Tanlash", "Buyurtma berish", admin orqali to'lov so'rovi).
+  /// Google Play raqamli mahsulotni faqat Play Billing orqali sotishga ruxsat beradi, shuning uchun
+  /// standart holatda O'CHIQ: ilovada faqat joriy tarif, limitlar va mavjud jetonlar ko'rinadi.
+  /// Play'dan tashqari tarqatiladigan build uchun:  --dart-define=IN_APP_SALES=true
+  static const inAppSales = bool.fromEnvironment('IN_APP_SALES');
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/env.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
@@ -12,6 +13,7 @@ import 'billing_repository.dart';
 
 /// Tariflar: joriy holat, Standart/Pro kartalari va to'lov so'rovlari.
 /// Hozircha to'lov tizimi yo'q — o'qituvchi so'rov yuboradi, admin to'lovni tasdiqlaydi.
+/// Play build'da ([Env.inAppSales] = false) narx, tanlash va so'rovlar ko'rsatilmaydi (Play Billing siyosati).
 class PlansScreen extends ConsumerWidget {
   const PlansScreen({super.key});
 
@@ -37,7 +39,7 @@ class PlansScreen extends ConsumerWidget {
             padding: Insets.screen.copyWith(top: 8, bottom: 32),
             children: [
               if (usage.value case final u?) PlanCard(plan: u, showManage: false),
-              if (c.pending case final p?) ...[
+              if (c.pending case final p? when Env.inAppSales) ...[
                 const SizedBox(height: 14),
                 InfoBanner(
                   tone: StatusTone.warning,
@@ -49,7 +51,7 @@ class PlansScreen extends ConsumerWidget {
                 ),
               ],
               const SizedBox(height: 24),
-              Text('Tarifni tanlang', style: context.text.titleLarge),
+              Text(Env.inAppSales ? 'Tarifni tanlang' : 'Tariflar', style: context.text.titleLarge),
               const SizedBox(height: 4),
               Text(
                 "Barcha tariflarda AI tekshiruv, AI yordamchi va reyting to'liq ishlaydi",
@@ -66,7 +68,7 @@ class PlansScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (c.requests.isNotEmpty) ...[
+              if (Env.inAppSales && c.requests.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Text("So'rovlarim", style: context.text.titleMedium),
                 const SizedBox(height: 10),
@@ -152,6 +154,7 @@ class _OfferCard extends StatelessWidget {
                 const StatusChip(label: "Ko'p guruhli", tone: StatusTone.warning),
             ],
           ),
+          if (Env.inAppSales) ...[
           const SizedBox(height: 14),
           Text.rich(
             TextSpan(
@@ -167,10 +170,12 @@ class _OfferCard extends StatelessWidget {
               ],
             ),
           ),
+          ],
           const SizedBox(height: 12),
           _Feature(icon: Icons.groups_rounded, text: '${plan.maxGroups} ta guruh'),
           _Feature(icon: Icons.person_rounded, text: "${plan.maxStudents} tagacha o'quvchi"),
           const _Feature(icon: Icons.auto_awesome_rounded, text: 'AI tekshiruv va AI yordamchi'),
+          if (Env.inAppSales) ...[
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
@@ -178,6 +183,7 @@ class _OfferCard extends StatelessWidget {
                 ? FilledButton(onPressed: enabled ? onChoose : null, child: Text(current ? 'Uzaytirish' : 'Tanlash'))
                 : OutlinedButton(onPressed: enabled ? onChoose : null, child: Text(current ? 'Uzaytirish' : 'Tanlash')),
           ),
+          ],
         ],
       ),
     );

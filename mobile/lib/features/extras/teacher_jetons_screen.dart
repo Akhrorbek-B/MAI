@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/env.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
@@ -49,10 +50,14 @@ class TeacherJetonsScreen extends ConsumerWidget {
                 childAspectRatio: 0.78,
                 children: [
                   for (final j in w.catalog)
-                    _JetonCard(j: j, balance: w.balanceOf(j.code), onBuy: () => _buy(context, ref, j)),
+                    _JetonCard(
+                      j: j,
+                      balance: w.balanceOf(j.code),
+                      onBuy: Env.inAppSales ? () => _buy(context, ref, j) : null,
+                    ),
                 ],
               ),
-              if (w.orders.isNotEmpty) ...[
+              if (Env.inAppSales && w.orders.isNotEmpty) ...[
                 const SizedBox(height: 24),
                 Text('Buyurtmalarim', style: context.text.titleMedium),
                 const SizedBox(height: 10),
@@ -137,7 +142,7 @@ class _JetonCard extends StatelessWidget {
 
   final GiftJeton j;
   final int balance;
-  final VoidCallback onBuy;
+  final VoidCallback? onBuy;
 
   @override
   Widget build(BuildContext context) {
@@ -171,8 +176,12 @@ class _JetonCard extends StatelessWidget {
             child: Text(j.description, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
                 style: context.text.bodySmall?.copyWith(color: context.colors.onSurfaceVariant)),
           ),
-          Text("${formatSum(j.priceUzs)} so'm",
-              style: context.text.labelLarge?.copyWith(color: context.colors.primary, fontWeight: FontWeight.w800)),
+          if (Env.inAppSales)
+            Text("${formatSum(j.priceUzs)} so'm",
+                style: context.text.labelLarge?.copyWith(color: context.colors.primary, fontWeight: FontWeight.w800))
+          else
+            Text('$balance ta',
+                style: context.text.labelLarge?.copyWith(color: context.colors.primary, fontWeight: FontWeight.w800)),
         ],
       ),
     );
@@ -396,10 +405,12 @@ class _GiftSheetState extends ConsumerState<_GiftSheet> {
                   style: context.text.bodyMedium?.copyWith(color: context.colors.onSurfaceVariant)),
               const SizedBox(height: 14),
               if (w.total == 0)
-                const InfoBanner(
+                InfoBanner(
                   tone: StatusTone.warning,
                   icon: Icons.info_outline_rounded,
-                  text: "Hozircha jetoningiz yo'q. Profil → «Jetonlarim» bo'limidan sotib oling.",
+                  text: Env.inAppSales
+                      ? "Hozircha jetoningiz yo'q. Profil → «Jetonlarim» bo'limidan sotib oling."
+                      : "Hozircha jetoningiz yo'q.",
                 )
               else
                 Wrap(

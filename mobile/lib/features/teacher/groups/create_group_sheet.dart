@@ -27,7 +27,7 @@ Future<void> showCreateGroupSheet(BuildContext context, WidgetRef ref) async {
         title: Text(p.isExpired ? 'Tarif muddati tugagan' : 'Guruhlar limiti tugadi'),
         content: Text(
           p.isExpired
-              ? "Yangi guruh ochish uchun tarifni faollashtiring. Mavjud ma'lumotlaringiz saqlanib qoladi."
+              ? "Yangi guruh ochish uchun tarif faol bo'lishi kerak. Mavjud ma'lumotlaringiz saqlanib qoladi."
               : "${p.planName} tarifida ${p.maxGroups} ta guruh ochish mumkin. "
                     "Pro tarifda 3 ta guruh va 90 tagacha o'quvchi.",
         ),

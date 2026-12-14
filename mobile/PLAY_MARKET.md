@@ -4,8 +4,14 @@ Ilova ichidagi talablar bajarilgan: akkauntni o'chirish (ilovada va `/delete-acc
 (`/privacy`), foydalanish shartlari (`/terms`), AI javobidan shikoyat, chatda shikoyat va bloklash, bolalar uchun
 xavfsizlik eslatmasi, Google tekshiruvchisi uchun akkaunt, release imzosi.
 
-**Hali qilinmagan: to'lov.** Tariflar va jetonlar raqamli mahsulot, ularni Play'da faqat Google Play Billing
-orqali sotish mumkin. Hozirgi "so'rov yuboring, admin bog'lanadi" oqimi bilan ilova rad etilishi mumkin.
+**To'lov.** Tariflar va jetonlar raqamli mahsulot, ularni Play'da faqat Google Play Billing orqali sotish mumkin.
+Shuning uchun ilova standart holatda **hech narsa sotmaydi**: Tariflar sahifasida faqat joriy tarif, limitlar va
+tariflar farqi ko'rinadi. Narx, "Tanlash", "Buyurtma berish" tugmalari, promo kod va to'lov so'rovlari yashirilgan.
+Jetonlar sahifasida faqat qo'ldagi jetonlar ko'rinadi, sovg'a qilish ishlaydi. Tarif va jetonlarni admin ilovadan
+tashqarida (admin panel orqali) yoqadi. Ilovada tashqi to'lovga yo'naltiruvchi matn yoki havola **bo'lmasligi shart**.
+
+Play'dan tashqari tarqatiladigan APK uchun eski oqimni qaytarish: `--dart-define=IN_APP_SALES=true`
+(bu flag bilan yig'ilgan build'ni Play'ga **yuklamang**).
 
 ## 1. Release kaliti (eng muhim)
 
@@ -23,6 +29,10 @@ flutter build appbundle --release \
 ```
 
 Har yangi yuklashda `pubspec.yaml` dagi `version` raqamini oshiring (`+` dan keyingi build raqami ham).
+
+Tekshiring: `API_BASE_URL` albatta `https://` bilan bo'lsin (bermasangiz ilova emulyator manziliga ulanadi va
+tekshiruvchi bo'sh/ishlamaydigan ilovani ko'radi). `IN_APP_SALES` **bermang**. `key.properties` bo'lmasa build
+debug kalit bilan imzolanadi va Play uni qabul qilmaydi.
 
 ## 3. Google orqali kirish
 

@@ -35,7 +35,7 @@ o'zgaruvchilarida sozlangan (yangi terminal ochilganda ishlaydi). Emulyator: `em
 ## AI
 
 `.env` da `AI_PROVIDER=fake` bo'lsa, AI namunaviy natija qaytaradi (kalitsiz sinash uchun).
-Haqiqiy tekshiruv uchun: `AI_PROVIDER=anthropic` va `ANTHROPIC_API_KEY=...` (model: `claude-opus-5`).
+Haqiqiy tekshiruv uchun: `AI_PROVIDER=openai` va `OPENAI_API_KEY=...` (model: `OPENAI_MODEL=gpt-6-luna`).
 Har bir AI chaqiruvi (`ai_runs` jadvali) token va vaqt bilan yoziladi — admin paneldagi xarajat hisoboti uchun.
 
 ## Backend

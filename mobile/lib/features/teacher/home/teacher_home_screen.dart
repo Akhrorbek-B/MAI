@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/config/env.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
@@ -588,7 +589,7 @@ class PlanCard extends StatelessWidget {
             const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
-              child: plan.isExpired || plan.isTrial || plan.endsSoon
+              child: Env.inAppSales && (plan.isExpired || plan.isTrial || plan.endsSoon)
                   ? FilledButton.icon(
                       onPressed: () => context.push('/teacher/plans'),
                       icon: const Icon(Icons.bolt_rounded),

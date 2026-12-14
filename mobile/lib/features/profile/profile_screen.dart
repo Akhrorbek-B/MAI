@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/config/env.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
@@ -561,7 +562,9 @@ class _TeacherSections extends ConsumerWidget {
           icon: Icons.card_giftcard_rounded,
           color: const Color(0xFFEA580C),
           title: 'Jetonlarim',
-          subtitle: "Sotib oling va yaxshi o'qigan o'quvchilarga sovg'a qiling",
+          subtitle: Env.inAppSales
+              ? "Sotib oling va yaxshi o'qigan o'quvchilarga sovg'a qiling"
+              : "Yaxshi o'qigan o'quvchilarga sovg'a qiling",
           onTap: () => context.push('/teacher/jetons'),
         ),
         const SizedBox(height: 10),
